@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `cleanOutputFolderBeforeExecution` now deletes only what the actions being executed produce: their output and error CSVs, and the SQLite tables of `table` actions. It follows `--fromTask` / `--toTask`, so a partial run keeps the outputs of the other actions. Other files in the output folder are no longer deleted, and the SQLite database is always kept after the run.
 - Optional top-level `name` in `conf.yaml`. The `--ui` builder header shows it with the working folder path, and you can rename the project inline. The CLI prints it when it loads the configuration.
 
 ## 1.0.1

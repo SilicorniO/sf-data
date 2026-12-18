@@ -10,8 +10,12 @@ import { ExcelReader } from './reader/ExcelReader';
 import { CsvReader } from './reader/CsvReader';
 import { CsvGenerator } from './generator/CsvGenerator';
 import { DataSheet } from './model/DataSheet';
+import { Action } from './model/Action';
+import { TableAction } from './model/TableAction';
+import { SqliteWorkspace } from './io/KeyedSheetIndex';
 import {
   ActionProcessor,
+  actionOutputSheet,
   ConfigurationPreflightError,
   describeActionRange,
   PipelineExecutionError,
@@ -198,13 +202,16 @@ async function main(): Promise<void> {
   let configuration;
   let actionRange: ResolvedActionRange | undefined;
   let inputs: ResolvedInputs;
-  let outputFolderCleaned = false;
+  let selectedActions: Action[];
   console.log('SF Data Pipeline');
   console.log(`[1/6] Loading configuration: ${options.confFile}`);
   try {
     configuration = ExecConfReader.readConfFile(options.confFile, options.scriptFile);
     inputs = resolveInputFiles(options);
     actionRange = resolveActionRange(configuration.actions, options.fromTask, options.toTask);
+    selectedActions = actionRange.end < actionRange.start
+      ? []
+      : configuration.actions.slice(actionRange.start, actionRange.end + 1);
     if (configuration.name) {
       console.log(`      Project: ${configuration.name}`);
     }
@@ -222,21 +229,40 @@ async function main(): Promise<void> {
     return;
   }
 
+  // SQLite tables created by `table` actions live in a per-project cache dir next to the
+  // config. It persists after the run so the user can open the database in a SQLite client.
+  const cacheDir = path.join(path.dirname(path.resolve(options.confFile)), '.sfdata-cache');
+
   console.log(`\n[2/6] Preparing output folder: ${options.outputFolder}`);
   try {
+    const { cleanOutputFolderBeforeExecution, deleteErrorFilesBeforeExecution } = configuration.appConfiguration;
+    const selectedSheets = cleanOutputFolderBeforeExecution
+      ? selectedActions.flatMap(action => [actionOutputSheet(action), action.errorSheet])
+        .filter((name): name is string => Boolean(name))
+      : [];
     const cleanup = OutputCleaner.clean(
       options.outputFolder,
-      configuration.appConfiguration.cleanOutputFolderBeforeExecution,
-      configuration.appConfiguration.deleteErrorFilesBeforeExecution,
+      selectedSheets,
+      deleteErrorFilesBeforeExecution,
       configuration.actions.map(action => action.errorSheet),
       [options.confFile, ...inputs.excelFiles, ...inputs.csvFiles].filter(Boolean)
     );
-    outputFolderCleaned = cleanup.mode === 'all';
-    if (cleanup.mode === 'all') {
-      console.log(`      Cleaned output folder: deleted ${cleanup.deletedFiles} file(s).`);
-    } else if (cleanup.mode === 'errors') {
-      console.log(`      Deleted ${cleanup.deletedFiles} previous error file(s).`);
-    } else {
+    if (cleanOutputFolderBeforeExecution) {
+      const droppedTables = SqliteWorkspace.dropTables(
+        cacheDir,
+        selectedActions
+          .filter((action): action is TableAction => action.type === 'table')
+          .map(action => action.inputSheet)
+      );
+      console.log(
+        `      Cleaned outputs of ${selectedActions.length} selected action(s): `
+        + `deleted ${cleanup.deletedOutputFiles} file(s), dropped ${droppedTables} SQLite table(s).`
+      );
+    }
+    if (deleteErrorFilesBeforeExecution) {
+      console.log(`      Deleted ${cleanup.deletedErrorFiles} previous error file(s).`);
+    }
+    if (!cleanOutputFolderBeforeExecution && !deleteErrorFilesBeforeExecution) {
       console.log('      Cleanup disabled; existing output files are preserved until replaced.');
     }
   } catch (error: any) {
@@ -245,13 +271,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  // SQLite tables created by `table` actions live in a per-project cache dir next to the
-  // config. It persists after the run so the user can open the database in a SQLite
-  // client, except when the run cleans its output folder — then it starts fresh and is
-  // removed at the end (see disposeIndexes below).
-  const cacheDir = path.join(path.dirname(path.resolve(options.confFile)), '.sfdata-cache');
-  const keepCache = !configuration.appConfiguration.cleanOutputFolderBeforeExecution;
-  const sheets = new SheetRegistry({}, cacheDir, keepCache);
+  const sheets = new SheetRegistry({}, cacheDir);
   console.log('\n[3/6] Indexing input files');
   try {
     if (options.inputFolder) {
@@ -312,9 +332,8 @@ async function main(): Promise<void> {
     // Fall back to previously-generated output CSVs: if an action that would have
     // produced a sheet is skipped (e.g. running a later --fromTask range), the sheet
     // may already exist in the output folder from an earlier run. Register those CSVs
-    // as loaders too, so lookups resolve them. Input sheets always take precedence,
-    // and there is nothing to fall back to when the output folder was just wiped.
-    if (!outputFolderCleaned && fs.existsSync(path.resolve(options.outputFolder))) {
+    // as loaders too, so lookups resolve them. Input sheets always take precedence.
+    if (fs.existsSync(path.resolve(options.outputFolder))) {
       const outputCsvFiles = collectInputFilesFromFolder(options.outputFolder).csvFiles;
       const registeredFromOutput: string[] = [];
       for (const csvFile of outputCsvFiles) {
@@ -353,9 +372,6 @@ async function main(): Promise<void> {
     } else {
       console.log('      No field mappings configured.');
     }
-    const selectedActions = actionRange!.end < actionRange!.start
-      ? []
-      : configuration.actions.slice(actionRange!.start, actionRange!.end + 1);
     const offlineActionTypes = new Set(['transform', 'check', 'merge', 'miller', 'table', 'sql']);
     const requiresSalesforce = selectedActions.some(action => !offlineActionTypes.has(action.type));
     const authentication = configureSalesforceAuthentication(requiresSalesforce);

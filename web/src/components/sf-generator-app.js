@@ -293,7 +293,7 @@ class SfGeneratorApp extends HTMLElement {
           <input data-app="cleanOutputFolderBeforeExecution" type="checkbox" ${app.cleanOutputFolderBeforeExecution ? 'checked' : ''}>
           <span>
             <strong>Clean output folder before execution</strong>
-            <small>Deletes every existing item in the selected output folder.</small>
+            <small>Deletes the output files and SQLite tables of the actions being executed.</small>
           </span>
         </label>
         <label class="check-field cleanup-option">

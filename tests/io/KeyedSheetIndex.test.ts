@@ -125,3 +125,28 @@ describe('KeyedSheetIndex (SqliteWorkspace)', () => {
     expect(result.data).toEqual([['Alice', ''], ['Bob', '3']]);
   });
 });
+
+describe('SqliteWorkspace.dropTables', () => {
+  const column: ResolvedColumn[] = [{ name: 'Name', type: 'TEXT' }];
+
+  it('drops only the listed tables, matching names ignoring case', () => {
+    const dir = path.join(tempDir, 'drop-listed');
+    const persisted = SqliteWorkspace.create(dir);
+    persisted.createTableFromRows('accounts', [['Acme']], column);
+    persisted.createTableFromRows('contacts', [['Ann']], column);
+    persisted.dispose();
+
+    expect(SqliteWorkspace.dropTables(dir, ['Accounts', 'missing'])).toBe(1);
+
+    const reopened = SqliteWorkspace.create(dir);
+    const tables = reopened.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
+    reopened.dispose({ keepFiles: false });
+    expect(tables.data).toEqual([['contacts']]);
+  });
+
+  it('does nothing when no database exists', () => {
+    const dir = path.join(tempDir, 'drop-missing');
+    expect(SqliteWorkspace.dropTables(dir, ['accounts'])).toBe(0);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+});

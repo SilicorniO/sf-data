@@ -5,6 +5,8 @@ import { forEachCsvRow } from './CsvStream';
 import { openDatabase } from './NativeModuleLoader';
 import { SheetIndex } from './CsvIO';
 
+const DATABASE_FILE = 'work.sqlite';
+
 /** SQLite storage type a table column may be declared as. */
 export type SqliteColumnType = 'TEXT' | 'INTEGER' | 'REAL' | 'NUMERIC';
 
@@ -53,12 +55,10 @@ export class SqliteWorkspace {
 
   /**
    * Creates a workspace with its DB file under the given (validated-writable) directory.
-   * By default the DB file persists between runs so the user can open it in a SQLite
-   * client; a persisted run reuses any existing `work.sqlite` (per-table DROP/CREATE keeps
-   * re-created tables fresh). Pass `{ reuseExisting: false }` to start from a clean file.
+   * The DB file persists between runs so the user can open it in a SQLite client; a run
+   * reuses any existing `work.sqlite` (per-table DROP/CREATE keeps re-created tables fresh).
    */
-  static create(cacheDir: string, options: { reuseExisting?: boolean } = {}): SqliteWorkspace {
-    const reuseExisting = options.reuseExisting ?? true;
+  static create(cacheDir: string): SqliteWorkspace {
     fs.mkdirSync(cacheDir, { recursive: true });
     // Validate writability early with a clear error rather than failing mid-run.
     try {
@@ -66,18 +66,45 @@ export class SqliteWorkspace {
     } catch {
       throw new Error(`SQLite cache directory is not writable: "${cacheDir}".`);
     }
-    const dbPath = path.join(cacheDir, 'work.sqlite');
-    if (!reuseExisting) {
-      // A stale file from a previous run would carry old tables; start fresh.
-      fs.rmSync(dbPath, { force: true });
-      fs.rmSync(`${dbPath}-wal`, { force: true });
-      fs.rmSync(`${dbPath}-shm`, { force: true });
-    }
+    const dbPath = path.join(cacheDir, DATABASE_FILE);
     const db = openDatabase(dbPath);
     db.pragma('journal_mode = WAL');
     db.pragma('synchronous = NORMAL');
     db.pragma(`temp_store = FILE`);
     return new SqliteWorkspace(db, dbPath, cacheDir);
+  }
+
+  /**
+   * Drops the named tables from the persisted DB under `cacheDir`, if it exists, so a run
+   * starts without the tables its selected actions are about to produce. Table names
+   * match case-insensitively, as in SQLite. Returns how many tables were dropped.
+   */
+  static dropTables(cacheDir: string, tableNames: string[]): number {
+    const dbPath = path.join(cacheDir, DATABASE_FILE);
+    if (tableNames.length === 0 || !fs.existsSync(dbPath)) {
+      return 0;
+    }
+    const db = openDatabase(dbPath);
+    try {
+      const exists = db.prepare(
+        `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE`
+      );
+      let dropped = 0;
+      for (const name of new Set(tableNames.map(tableName => tableName.toLocaleLowerCase()))) {
+        if (exists.get(name)) {
+          db.exec(`DROP TABLE IF EXISTS ${quoteIdentifier(name)}`);
+          dropped++;
+        }
+      }
+      try {
+        db.pragma('wal_checkpoint(TRUNCATE)');
+      } catch {
+        // A checkpoint failure must not prevent closing; close still checkpoints.
+      }
+      return dropped;
+    } finally {
+      db.close();
+    }
   }
 
   /**
@@ -157,7 +184,7 @@ export class SqliteWorkspace {
   /**
    * Closes the database connection(s). By default the DB file is left in place so the
    * user can open it afterwards; pass `{ keepFiles: false }` to also remove the cache
-   * directory (used when the run cleans its output).
+   * directory.
    */
   dispose(options: { keepFiles?: boolean } = {}): void {
     const keepFiles = options.keepFiles ?? true;

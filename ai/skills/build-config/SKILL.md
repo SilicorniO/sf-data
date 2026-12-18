@@ -178,7 +178,8 @@ columns) that later `sql`/`merge`/`lookup` use; set a numeric `type` so SQL sort
 compares numerically. `sql` must be a read-only `SELECT`/`WITH` and can only query sheets
 that a prior `table` action created; quote identifiers with spaces or reserved words. The
 SQLite tables live in `.sfdata-cache/work.sqlite` next to the config and are kept after the
-run for inspection (removed only when **Clean output folder before execution** is set).
+run for inspection. With **Clean output folder before execution** set, the tables of the `table`
+actions being executed are dropped before the run.
 
 ## After writing
 

@@ -39,7 +39,7 @@ appConfiguration:
   queryApiBatchSize: 2000               # 200..2000, Query page size
   bulkApiMaxWaitSec: null               # bulk job timeout (runtime default 300)
   bulkApiPollIntervalSec: null          # bulk poll interval (runtime default 5)
-  cleanOutputFolderBeforeExecution: false
+  cleanOutputFolderBeforeExecution: false # delete output/error CSVs and tables of the actions being run
   deleteErrorFilesBeforeExecution: false  # delete *-errors.csv before running
 ```
 
@@ -186,9 +186,10 @@ sheet name with real, optionally-quoted column names (`"First Name"`), and write
 columns/rows to its `outputSheet`. Every listed `inputSheets` entry must have an earlier `table`
 action or the run fails with a message naming the missing table. Both actions are offline (no
 Salesforce auth); the shared SQLite database lives in a `work.sqlite` file under a `.sfdata-cache/`
-folder next to the config. It is kept after the run for inspection (the path is printed at the end),
-except when **Clean output folder before execution** is enabled — then it starts fresh and is removed
-at the end. Re-creating a table drops and recreates it, so its data is always replaced.
+folder next to the config. It is always kept after the run for inspection (the path is printed at the
+end). Re-creating a table drops and recreates it, so its data is always replaced. With **Clean output
+folder before execution** enabled, the tables of the `table` actions being executed are dropped before
+the run; tables of actions outside the range stay.
 
 ---
 
@@ -294,8 +295,10 @@ module.exports = {
   `<sheetName>.csv` (header row + string rows). Sheets are streamed to disk as produced.
 - Intermediate sheets live in memory and are released after last use. `outputSheet` on
   insert has columns `_InputRow,Id`.
-- `cleanOutputFolderBeforeExecution` refuses unsafe targets (root, home, cwd/parents, or any
-  folder containing a selected input file).
+- `cleanOutputFolderBeforeExecution` deletes only what the actions being executed produce (their
+  `outputSheet` and `errorSheet` CSVs, and the tables of `table` actions), following
+  `--fromTask`/`--toTask`. Outputs of actions outside the range and any other files are kept. It
+  refuses to delete a file that is a selected input.
 
 Convention: keep `conf.yaml`, input CSV/Excel, and the shared transform script (e.g.
 `scripts.js`, passed with `--scriptFile`) together in one folder (see `examples/`), and
@@ -419,4 +422,4 @@ node dist/Index.js -c myjob/conf.yaml -s myjob/scripts.js -v myjob/contacts.csv 
 - [ ] Every `sql` action's `inputSheets` each have an earlier `table` action; the `query` starts with `SELECT`/`WITH` and quotes identifiers with spaces or reserved words.
 - [ ] Inputs supplied via `-v`/`-e`/`-i`; sheet names don't collide.
 - [ ] SF auth env vars set if any get/insert/update/upsert/delete action runs.
-- [ ] `--outputFolder` set (not a protected path if cleaning is enabled).
+- [ ] `--outputFolder` set.

@@ -25,37 +25,60 @@ describe('OutputCleaner', () => {
     fs.writeFileSync(path.join(folder, 'Custom Failures.csv'), 'error');
     fs.writeFileSync(path.join(folder, 'Accounts.csv'), 'data');
 
-    const result = OutputCleaner.clean(folder, false, true, ['Custom Failures']);
+    const result = OutputCleaner.clean(folder, [], true, ['Custom Failures']);
 
-    expect(result).toEqual({ mode: 'errors', deletedFiles: 2 });
+    expect(result).toEqual({ deletedOutputFiles: 0, deletedErrorFiles: 2 });
     expect(fs.readdirSync(folder)).toEqual(['Accounts.csv']);
   });
 
-  it('removes all files and nested folders during full cleanup', () => {
+  it('deletes only the CSVs of the given sheets, ignoring case', () => {
     const folder = temporaryFolder();
     const nested = path.join(folder, 'old');
     fs.mkdirSync(nested);
+    fs.writeFileSync(path.join(nested, 'Accounts.csv'), 'data');
     fs.writeFileSync(path.join(folder, 'Accounts.csv'), 'data');
-    fs.writeFileSync(path.join(nested, 'Details.csv'), 'data');
+    fs.writeFileSync(path.join(folder, 'Load Accounts-errors.csv'), 'error');
+    fs.writeFileSync(path.join(folder, 'Contacts.csv'), 'data');
+    fs.writeFileSync(path.join(folder, 'Earlier-errors.csv'), 'error');
+    fs.writeFileSync(path.join(folder, 'notes.txt'), 'keep');
 
-    const result = OutputCleaner.clean(folder, true, true, []);
+    const result = OutputCleaner.clean(folder, ['accounts', 'Load Accounts-errors'], false, []);
 
-    expect(result).toEqual({ mode: 'all', deletedFiles: 2 });
-    expect(fs.readdirSync(folder)).toEqual([]);
+    expect(result).toEqual({ deletedOutputFiles: 2, deletedErrorFiles: 0 });
+    expect(fs.readdirSync(folder).sort()).toEqual(['Contacts.csv', 'Earlier-errors.csv', 'notes.txt', 'old']);
+    expect(fs.readdirSync(nested)).toEqual(['Accounts.csv']);
   });
 
-  it('refuses to clean the current working directory', () => {
-    expect(() => OutputCleaner.clean('.', true, false, []))
-      .toThrow(/Refusing to clean unsafe output folder/);
-  });
-
-  it('refuses to clean a folder containing an input file', () => {
+  it('combines sheet cleanup with deleting every previous error file', () => {
     const folder = temporaryFolder();
-    const inputFile = path.join(folder, 'input.csv');
-    fs.writeFileSync(inputFile, 'Name\nAcme');
+    fs.writeFileSync(path.join(folder, 'Accounts.csv'), 'data');
+    fs.writeFileSync(path.join(folder, 'Load-errors.csv'), 'error');
+    fs.writeFileSync(path.join(folder, 'Earlier-errors.csv'), 'error');
+    fs.writeFileSync(path.join(folder, 'Contacts.csv'), 'data');
 
-    expect(() => OutputCleaner.clean(folder, true, false, [], [inputFile]))
-      .toThrow(/contains input or configuration file/);
-    expect(fs.existsSync(inputFile)).toBe(true);
+    const result = OutputCleaner.clean(folder, ['Accounts', 'Load-errors'], true, []);
+
+    expect(result).toEqual({ deletedOutputFiles: 2, deletedErrorFiles: 1 });
+    expect(fs.readdirSync(folder)).toEqual(['Contacts.csv']);
+  });
+
+  it('does nothing when the output folder does not exist', () => {
+    const folder = path.join(temporaryFolder(), 'missing');
+
+    expect(OutputCleaner.clean(folder, ['Accounts'], true, [])).toEqual({
+      deletedOutputFiles: 0,
+      deletedErrorFiles: 0,
+    });
+  });
+
+  it('refuses to delete an input file', () => {
+    const folder = temporaryFolder();
+    const inputFile = path.join(folder, 'Accounts.csv');
+    fs.writeFileSync(inputFile, 'Name\nAcme');
+    fs.writeFileSync(path.join(folder, 'Contacts.csv'), 'data');
+
+    expect(() => OutputCleaner.clean(folder, ['Accounts', 'Contacts'], false, [], [inputFile]))
+      .toThrow(/is an input or configuration file/);
+    expect(fs.readdirSync(folder).sort()).toEqual(['Accounts.csv', 'Contacts.csv']);
   });
 });

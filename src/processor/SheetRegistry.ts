@@ -21,18 +21,14 @@ export class SheetRegistry {
   // Sheets that have a created SQLite table. Merge/lookup/sql use it when present.
   private readonly tabled = new Set<string>();
   private workspace: SqliteWorkspace | undefined;
+  // The SQLite cache DB persists after the run so the user can open it.
   private readonly cacheDir: string;
-  // When true (default) the SQLite cache DB persists after the run so the user can open
-  // it; a run that cleans its output starts fresh and removes it on dispose.
-  private readonly keepCache: boolean;
 
   constructor(
     initialSheets: { [sheetName: string]: DataSheet } = {},
-    cacheDir?: string,
-    keepCache = true
+    cacheDir?: string
   ) {
     this.cacheDir = cacheDir ?? path.join(os.tmpdir(), 'sfdata-sqlite-cache');
-    this.keepCache = keepCache;
     for (const [name, sheet] of Object.entries(initialSheets)) {
       this.addInput(name, sheet);
     }
@@ -156,9 +152,8 @@ export class SheetRegistry {
   async createTable(name: string, columns: TableColumnSpec[] = []): Promise<void> {
     const key = this.normalize(name);
     if (!this.workspace) {
-      // Persisted runs reuse any existing DB file (per-table DROP/CREATE keeps re-created
-      // tables fresh); a cleaning run starts from a clean file.
-      this.workspace = SqliteWorkspace.create(this.cacheDir, { reuseExisting: this.keepCache });
+      // Reuse any existing DB file; per-table DROP/CREATE keeps re-created tables fresh.
+      this.workspace = SqliteWorkspace.create(this.cacheDir);
     }
     // Replace any existing table for this sheet.
     const previous = this.indexes.get(key);
@@ -233,24 +228,20 @@ export class SheetRegistry {
 
   /**
    * Disposes the SQLite workspace and all indexes. Call once the run is done. Returns
-   * the path to the persisted SQLite database when the cache is kept (so the caller can
-   * tell the user where to connect), or undefined when nothing was created / it was
-   * cleaned up.
+   * the path to the persisted SQLite database (so the caller can tell the user where to
+   * connect), or undefined when nothing was created.
    */
   disposeIndexes(): string | undefined {
-    // Keep the tables in place when the cache DB is persisted, so the user can open
-    // work.sqlite and still find them; only drop them for a transient (cleaned) run.
+    // Keep the tables in place so the user can open work.sqlite and still find them.
     for (const index of this.indexes.values()) {
-      index.dispose({ keepTable: this.keepCache });
+      index.dispose({ keepTable: true });
     }
     this.indexes.clear();
     this.tabled.clear();
     let databasePath: string | undefined;
     if (this.workspace) {
-      if (this.keepCache) {
-        databasePath = this.workspace.databasePath;
-      }
-      this.workspace.dispose({ keepFiles: this.keepCache });
+      databasePath = this.workspace.databasePath;
+      this.workspace.dispose();
       this.workspace = undefined;
     }
     return databasePath;

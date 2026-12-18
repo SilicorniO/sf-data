@@ -71,7 +71,7 @@ function actionInputSheets(action: Action): string[] {
 }
 
 /** Sheet an action writes as its primary output, if any. */
-function actionOutputSheet(action: Action): string | undefined {
+export function actionOutputSheet(action: Action): string | undefined {
   switch (action.type) {
     case 'get':
       return (action as GetAction).outputSheet;

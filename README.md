@@ -364,15 +364,18 @@ the synchronous API.
 Synchronous GET actions use this setting, but Salesforce can still reduce
 pages (for example to 250 rows). Bulk GET downloads CSV pages of up to 50,000
 rows; if compound fields are rejected, it falls back to synchronous GET.
-- `cleanOutputFolderBeforeExecution`: recursively delete existing output-folder
-contents before loading inputs; defaults to `false`
+- `cleanOutputFolderBeforeExecution`: before loading inputs, delete what the
+actions being executed produce: each selected action's output-sheet CSV and
+error-sheet CSV, and the SQLite table of each selected `table` action. Defaults
+to `false`
 - `deleteErrorFilesBeforeExecution`: delete existing `*-errors.csv` files and
-configured custom error-sheet CSVs; defaults to `false` and is redundant when
-full cleanup is enabled
+configured custom error-sheet CSVs; defaults to `false`
 
-For safety, full cleanup refuses the filesystem root, home directory, current
-working directory, any parent of the current working directory, or a folder
-containing the selected YAML/CSV/Excel inputs. Use a dedicated output subfolder.
+The cleanup follows the execution range (`--fromTask` / `--toTask`). A run from the
+first action to the last removes the outputs of every action. A partial run keeps the
+outputs and tables of the actions outside the range, so later actions can still read
+them. Other files in the output folder are never deleted. The cleanup refuses to
+delete a file that is one of the selected YAML/CSV/Excel inputs.
 
 ### Sheet mappings
 
@@ -670,10 +673,10 @@ Tables are created in a `work.sqlite` database under a `.sfdata-cache/` folder n
 the config. That database is **kept after the run** so you can open it in any SQLite
 client (the path is printed when the pipeline finishes); the folder is gitignored.
 Re-running a `table` action for a sheet (or producing that sheet again) drops and
-recreates just that table, so existing data is always replaced. The one exception is a
-run with **Clean output folder before execution** enabled: it starts from a fresh
-database and removes the cache when it ends. Because it is offline, TABLE never triggers
-Salesforce authentication.
+recreates just that table, so existing data is always replaced. With **Clean output
+folder before execution** enabled, the tables of the `table` actions being executed are
+dropped before the run starts; tables of other actions stay. Because it is offline,
+TABLE never triggers Salesforce authentication.
 
 ### SQL
 

@@ -1,90 +1,73 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 export interface OutputCleanupResult {
-  mode: 'none' | 'all' | 'errors';
-  deletedFiles: number;
+  deletedOutputFiles: number;
+  deletedErrorFiles: number;
 }
 
 export class OutputCleaner {
+  /**
+   * Deletes the `<sheet>.csv` files of the given sheets (the outputs of the actions about
+   * to run) and, when `deleteErrors` is set, every previous error CSV. Only top-level files
+   * are touched; anything else in the output folder is preserved.
+   */
   static clean(
     outputFolder: string,
-    cleanAll: boolean,
+    sheetNames: string[],
     deleteErrors: boolean,
     errorSheetNames: string[],
     protectedFiles: string[] = []
   ): OutputCleanupResult {
-    if (!cleanAll && !deleteErrors) return { mode: 'none', deletedFiles: 0 };
-
+    const result: OutputCleanupResult = { deletedOutputFiles: 0, deletedErrorFiles: 0 };
     const resolved = path.resolve(outputFolder);
-    if (cleanAll) {
-      this.assertSafeFullCleanupTarget(resolved);
-      this.assertNoProtectedFiles(resolved, protectedFiles);
-    }
-    if (!fs.existsSync(resolved)) {
-      return { mode: cleanAll ? 'all' : 'errors', deletedFiles: 0 };
+    if ((sheetNames.length === 0 && !deleteErrors) || !fs.existsSync(resolved)) {
+      return result;
     }
 
-    if (cleanAll) {
-      const deletedFiles = this.countFiles(resolved);
-      for (const entry of fs.readdirSync(resolved)) {
-        fs.rmSync(path.join(resolved, entry), { recursive: true, force: true });
-      }
-      return { mode: 'all', deletedFiles };
-    }
-
+    const outputFiles = new Set(sheetNames.map(name => `${name}.csv`.toLocaleLowerCase()));
     const configuredErrorFiles = new Set(
       errorSheetNames.map(name => `${name}.csv`.toLocaleLowerCase())
     );
-    let deletedFiles = 0;
-    for (const entry of fs.readdirSync(resolved, { withFileTypes: true })) {
-      const normalizedName = entry.name.toLocaleLowerCase();
-      if (
-        entry.isFile()
-        && (normalizedName.endsWith('-errors.csv') || configuredErrorFiles.has(normalizedName))
-      ) {
-        fs.rmSync(path.join(resolved, entry.name), { force: true });
-        deletedFiles++;
+    const files = fs.readdirSync(resolved, { withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => entry.name);
+
+    const outputTargets = files.filter(name => outputFiles.has(name.toLocaleLowerCase()));
+    this.assertNotProtected(resolved, outputTargets, protectedFiles);
+    for (const name of outputTargets) {
+      fs.rmSync(path.join(resolved, name), { force: true });
+      result.deletedOutputFiles++;
+    }
+
+    if (deleteErrors) {
+      for (const name of files) {
+        const normalizedName = name.toLocaleLowerCase();
+        if (
+          !outputFiles.has(normalizedName)
+          && (normalizedName.endsWith('-errors.csv') || configuredErrorFiles.has(normalizedName))
+        ) {
+          fs.rmSync(path.join(resolved, name), { force: true });
+          result.deletedErrorFiles++;
+        }
       }
     }
-    return { mode: 'errors', deletedFiles };
+    return result;
   }
 
-  private static assertSafeFullCleanupTarget(outputFolder: string): void {
-    const actualTarget = fs.existsSync(outputFolder) ? fs.realpathSync(outputFolder) : outputFolder;
-    const root = path.parse(actualTarget).root;
-    const home = fs.realpathSync(os.homedir());
-    const cwd = fs.realpathSync(process.cwd());
-    if (
-      actualTarget === root
-      || actualTarget === home
-      || actualTarget === cwd
-      || cwd.startsWith(`${actualTarget}${path.sep}`)
-    ) {
-      throw new Error(
-        `Refusing to clean unsafe output folder "${outputFolder}". Choose a dedicated output subfolder.`
-      );
-    }
-  }
-
-  private static assertNoProtectedFiles(outputFolder: string, protectedFiles: string[]): void {
-    const actualTarget = fs.existsSync(outputFolder) ? fs.realpathSync(outputFolder) : outputFolder;
-    for (const file of protectedFiles) {
-      const resolvedFile = path.resolve(file);
-      const actualFile = fs.existsSync(resolvedFile) ? fs.realpathSync(resolvedFile) : resolvedFile;
-      if (actualFile === actualTarget || actualFile.startsWith(`${actualTarget}${path.sep}`)) {
+  private static assertNotProtected(folder: string, fileNames: string[], protectedFiles: string[]): void {
+    const protectedPaths = new Set(protectedFiles.map(file => this.realPath(path.resolve(file))));
+    for (const name of fileNames) {
+      const target = path.join(folder, name);
+      if (protectedPaths.has(this.realPath(target))) {
         throw new Error(
-          `Refusing to clean output folder "${outputFolder}" because it contains input or configuration file "${file}".`
+          `Refusing to delete "${target}" because it is an input or configuration file.`
         );
       }
     }
   }
 
-  private static countFiles(folder: string): number {
-    return fs.readdirSync(folder, { withFileTypes: true }).reduce((total, entry) => {
-      const entryPath = path.join(folder, entry.name);
-      return total + (entry.isDirectory() ? this.countFiles(entryPath) : 1);
-    }, 0);
+  private static realPath(file: string): string {
+    return fs.existsSync(file) ? fs.realpathSync(file) : file;
   }
 }
