@@ -53,7 +53,8 @@ export class ExecConfReader {
         configuration.sheets.map(sheet => new SheetConf(
           sheet.name,
           sheet.fields.map(field => new SheetField(field.name, field.apiName ?? field.name))
-        ))
+        )),
+        configuration.name
       );
     } catch (error: any) {
       if (error instanceof ZodError) {

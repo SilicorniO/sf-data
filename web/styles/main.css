@@ -37,6 +37,25 @@ h2 { font-size: 19px; letter-spacing: -.025em; }
 h3 { font-size: 14px; }
 .brand p, .section-intro, .action-summary p, .import-panel p { color: var(--muted); }
 .brand p { margin-top: 2px; font-size: 12px; }
+.brand { min-width: 0; }
+.brand-text { min-width: 0; }
+.project-title {
+  max-width: 100%; display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 -6px; padding: 2px 6px;
+  border-radius: 6px; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: text;
+}
+.project-title > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-title:hover, .project-title:focus-visible { background: var(--surface-soft); outline: 1px solid var(--border); }
+.project-title.untitled { color: var(--muted); font-weight: 600; }
+.project-title-edit { color: var(--subtle); font-size: 13px; opacity: 0; transition: opacity .15s; }
+.project-title:hover .project-title-edit, .project-title:focus-visible .project-title-edit { opacity: 1; }
+.project-title-input {
+  width: min(420px, 60vw); margin: 0 0 0 -6px; padding: 2px 6px; border: 1px solid var(--primary); border-radius: 6px;
+  font-size: 17px; font-weight: 700; letter-spacing: -.02em; color: var(--text); outline: 3px solid rgba(1, 118, 211, .15);
+}
+.brand p.project-path {
+  max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-size: 11px;
+}
 .autosave-status { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .autosave-status span { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
 

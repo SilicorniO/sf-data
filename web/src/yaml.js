@@ -33,7 +33,8 @@ export function buildConfiguration(state) {
   });
 
   const actions = state.actions.map(buildActionConfiguration);
-  const configuration = { appConfiguration };
+  const name = value(state.name);
+  const configuration = name ? { name, appConfiguration } : { appConfiguration };
   if (sheets.length) configuration.sheets = sheets;
   if (actions.length) configuration.actions = actions;
   return configuration;

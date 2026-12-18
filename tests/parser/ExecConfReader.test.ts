@@ -191,6 +191,38 @@ actions: []
     });
   });
 
+  it('parses and trims the optional project name', () => {
+    const configuration = ExecConfReader.parseConf(`
+name: "  Account migration Q1  "
+appConfiguration:
+  processingType: api
+actions: []
+`);
+    expect(configuration.name).toBe('Account migration Q1');
+  });
+
+  it('leaves the project name undefined when omitted', () => {
+    const configuration = ExecConfReader.parseConf(`
+appConfiguration:
+  processingType: api
+actions: []
+`);
+    expect(configuration.name).toBeUndefined();
+  });
+
+  it.each([
+    ['an empty name', 'name: "   "'],
+    ['a multi-line name', 'name: "First line\\nSecond line"'],
+    ['a name longer than 200 characters', `name: "${'x'.repeat(201)}"`],
+  ])('rejects %s', (_label, nameLine) => {
+    expect(() => ExecConfReader.parseConf(`
+${nameLine}
+appConfiguration:
+  processingType: api
+actions: []
+`)).toThrow(/name:/);
+  });
+
   it('defaults processing to the synchronous API', () => {
     const configuration = ExecConfReader.parseConf(`
 appConfiguration:

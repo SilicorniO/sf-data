@@ -23,6 +23,7 @@ carry required content. The transform script is **not** referenced in the YAML �
 passed on the command line with `--scriptFile` (see §2 and §5):
 
 ```yaml
+name: "Contacts import"     # optional display name (single line, max 200 chars); no runtime effect
 appConfiguration: { ... }   # global settings
 sheets: [ ... ]             # optional header -> Salesforce API-name mappings
 actions: [ ... ]            # ordered pipeline steps

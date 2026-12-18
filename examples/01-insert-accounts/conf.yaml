@@ -1,3 +1,5 @@
+name: "Insert accounts"
+
 appConfiguration:
   processingType: "bulk"
   bulkApiMaxWaitSec: 300

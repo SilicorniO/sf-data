@@ -205,6 +205,9 @@ async function main(): Promise<void> {
     configuration = ExecConfReader.readConfFile(options.confFile, options.scriptFile);
     inputs = resolveInputFiles(options);
     actionRange = resolveActionRange(configuration.actions, options.fromTask, options.toTask);
+    if (configuration.name) {
+      console.log(`      Project: ${configuration.name}`);
+    }
     console.log(
       `      Ready: ${configuration.actions.length} action(s), `
       + `${configuration.sheets.length} declared input sheet(s), `

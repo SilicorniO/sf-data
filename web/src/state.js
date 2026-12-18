@@ -5,6 +5,7 @@ let nextId = 1;
 const listeners = new Set();
 
 export const defaultState = () => ({
+  name: '',
   appConfiguration: {
     processingType: 'api',
     bulkApiMaxWaitSec: '',
@@ -58,13 +59,14 @@ export function restoreDraft() {
   }
 }
 
-function persistDraft() {
+export function persistDraft() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
 
 function normalizeState(value = {}) {
   const defaults = defaultState();
   return {
+    name: typeof value.name === 'string' ? value.name : '',
     appConfiguration: {
       ...defaults.appConfiguration,
       ...(value.appConfiguration || {}),

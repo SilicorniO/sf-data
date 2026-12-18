@@ -33,12 +33,13 @@ Resolve each before writing YAML; each answer constrains the next.
 ## Structure
 
 ```yaml
+name: "Contacts import"     # optional display name shown in the UI header; single line, max 200 chars
 appConfiguration: { ... }   # optional; all keys have defaults
 sheets: [ ... ]             # optional header -> API-name mappings (disk sheets only)
 actions: [ ... ]            # ordered pipeline (the only content that really matters)
 ```
 
-Root keys other than these three are rejected. Every action object is `.strict()` — no
+Root keys other than these four are rejected. Every action object is `.strict()` — no
 unknown keys.
 
 ### appConfiguration (all optional; defaults from the schema)

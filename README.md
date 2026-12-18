@@ -105,6 +105,12 @@ If the folder already contains `conf.yaml` (and optionally `scripts.js`), the
 builder loads them on open. Those files take precedence over any autosaved
 browser draft.
 
+The header shows the project name (the top-level `name` in `conf.yaml`) and the
+daemon's working folder, so you can tell which project is open. Click the name
+to rename it; press Enter or click away to keep the change, or Escape to cancel.
+Without a name, the header shows the folder name. The browser tab title also
+uses the project name.
+
 The builder has five tabs:
 
 - **App** — processing type, API version, bulk and cleanup settings.
@@ -298,6 +304,8 @@ export SF_INSTANCE_URL="https://your-domain.my.salesforce.com"
 ## Configuration
 
 ```yaml
+name: Contacts import
+
 appConfiguration:
   processingType: api
   bulkApiMaxWaitSec: 300
@@ -332,6 +340,10 @@ actions:
 Only this schema is accepted. Old compound entries such as `exportAction`,
 `transformAction`, `importAction`, `copySheetAction`, and the `objectsConf` key
 are invalid.
+
+`name` is optional and for display only: a single line of up to 200 characters.
+The builder header shows it, and the CLI prints it when loading the
+configuration. It has no effect on execution.
 
 ### Application settings
 

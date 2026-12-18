@@ -6,10 +6,12 @@ export class ExecConf {
   appConfiguration: AppConfiguration;
   actions: Action[];
   sheets: SheetConf[];
+  name?: string;
 
-  constructor(appConfiguration: AppConfiguration, actions: Action[], sheets: SheetConf[]) {
+  constructor(appConfiguration: AppConfiguration, actions: Action[], sheets: SheetConf[], name?: string) {
     this.appConfiguration = appConfiguration;
     this.actions = actions;
     this.sheets = sheets;
+    this.name = name;
   }
 }

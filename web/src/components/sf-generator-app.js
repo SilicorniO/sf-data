@@ -1,7 +1,7 @@
 import * as Papa from 'papaparse';
 import * as XLSX from 'xlsx';
 import { ACTION_TYPES, actionDescription, createAction, sheetCatalog } from '../actions.js';
-import { notify, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
+import { notify, persistDraft, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
 import { analyzeSharedScript, buildSharedScript, generateYaml, parseSharedScript, parseYaml } from '../yaml.js';
 import { esc, toast } from '../utils.js';
 import { checkDaemon, daemonPossible, fetchAuth, fetchConfig, fetchInputs, loadSession, saveSession, saveConfig, runPipeline, stopPipeline } from '../execute.js';
@@ -42,6 +42,7 @@ class SfGeneratorApp extends HTMLElement {
     restoreDraft();
     this.unsubscribe = subscribe(reason => {
       if (reason === 'input') this.refreshValidation();
+      else if (reason === 'name') this.renderProjectTitle();
       else this.render();
     });
     this.render();
@@ -104,16 +105,31 @@ class SfGeneratorApp extends HTMLElement {
   }
 
   render() {
+    // A full re-render while renaming means the user moved on to something else, so keep
+    // the typed name. `rendering` ignores the blur fired when the old input is removed.
+    const nameInput = this.querySelector('[data-project-name-input]');
+    if (nameInput) {
+      this.editingName = false;
+      const name = nameInput.value.trim();
+      if (name !== state.name) {
+        state.name = name;
+        persistDraft();
+      }
+    }
     const result = generateYaml(state);
     this.validation = result;
     if (result.valid) this.lastValidYaml = result.yaml;
+    this.updateDocumentTitle();
+    this.rendering = true;
     this.innerHTML = `
       <header class="app-header">
         <div class="brand">
           <div class="brand-mark">SF</div>
-          <div>
-            <h1>sf-data</h1>
-            <p>Salesforce data pipeline builder</p>
+          <div class="brand-text">
+            ${this.projectTitle()}
+            ${this.daemon?.cwd
+              ? `<p class="project-path" title="${esc(this.daemon.cwd)}">&lrm;${esc(this.daemon.cwd)}&lrm;</p>`
+              : '<p>Salesforce data pipeline builder</p>'}
           </div>
         </div>
         <div class="header-actions">
@@ -145,7 +161,74 @@ class SfGeneratorApp extends HTMLElement {
       <sf-action-modal></sf-action-modal>
       <input type="file" id="input-files" accept=".csv,.xlsx,.xls,text/csv" multiple hidden>
       <div id="toast" class="toast" role="status" aria-live="polite"></div>`;
+    this.rendering = false;
     this.bind();
+  }
+
+  projectTitle() {
+    const name = state.name.trim();
+    const folder = this.folderName();
+    if (this.editingName) {
+      return `<input class="project-title-input" data-project-name-input value="${esc(state.name)}"
+        placeholder="${esc(folder || 'Project name')}" maxlength="200" aria-label="Project name">`;
+    }
+    return `<h1><button class="project-title ${name ? '' : 'untitled'}" data-edit-project-name title="Rename project">
+      <span>${esc(name || folder || 'Untitled project')}</span><span class="project-title-edit" aria-hidden="true">✎</span>
+    </button></h1>`;
+  }
+
+  folderName() {
+    const cwd = this.daemon?.cwd || '';
+    return cwd.split(/[\\/]/).filter(Boolean).pop() || '';
+  }
+
+  updateDocumentTitle() {
+    const name = state.name.trim();
+    document.title = name ? `${name} · sf-data` : 'sf-data';
+  }
+
+  // Swaps only the header title (button <-> input) instead of re-rendering the whole
+  // app, so a click on another control that ends a rename still lands on that control.
+  renderProjectTitle() {
+    const slot = this.querySelector('.brand-text > h1, [data-project-name-input]');
+    if (!slot) return this.render();
+    slot.outerHTML = this.projectTitle();
+    this.updateDocumentTitle();
+    this.bindProjectName();
+  }
+
+  bindProjectName() {
+    this.querySelector('[data-edit-project-name]')?.addEventListener('click', () => {
+      this.editingName = true;
+      this.renderProjectTitle();
+      this.querySelector('[data-project-name-input]')?.select();
+    });
+    const input = this.querySelector('[data-project-name-input]');
+    if (!input) return;
+    input.focus();
+    let finished = false;
+    const finish = commit => {
+      if (finished || this.rendering) return;
+      finished = true;
+      this.editingName = false;
+      const value = input.value.trim();
+      if (commit && value !== state.name) {
+        state.name = value;
+        notify('name');
+      } else {
+        this.renderProjectTitle();
+      }
+    };
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
   }
 
   tabs() {
@@ -445,6 +528,7 @@ class SfGeneratorApp extends HTMLElement {
   }
 
   bind() {
+    this.bindProjectName();
     this.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
       state.activeTab = button.dataset.tab;
       notify('tab');
@@ -559,6 +643,7 @@ class SfGeneratorApp extends HTMLElement {
     this.querySelectorAll('[data-issue]').forEach(button => button.addEventListener('click', () => {
       const issue = this.validation.issues[Number(button.dataset.issue)];
       if (issue.actionIndex !== null) this.openAction(issue.actionIndex, undefined, issue.path[2]);
+      else if (issue.path[0] === 'name') this.querySelector('[data-edit-project-name]')?.click();
       else {
         state.activeTab = issue.section;
         notify('tab');

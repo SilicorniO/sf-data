@@ -227,7 +227,14 @@ const sheetSchema = z.object({
   }).strict()).default([]),
 }).strict();
 
+// Display-only project name, shown in the UI header and the CLI log. Single line only.
+const projectNameSchema = trimmed.max(200).refine(
+  value => !/[\u0000-\u001f\u007f]/.test(value),
+  'must be a single line without control characters'
+);
+
 export const execConfSchema = z.object({
+  name: projectNameSchema.optional(),
   appConfiguration: appConfigurationSchema,
   sheets: z.array(sheetSchema).default([]),
   actions: z.array(actionSchema).default([]),
