@@ -373,11 +373,13 @@ async function main(): Promise<void> {
     }
     const offlineActionTypes = new Set(['transform', 'check', 'merge', 'miller', 'table', 'sql']);
     const requiresSalesforce = selectedActions.some(action => !offlineActionTypes.has(action.type));
-    const authentication = configureFromEnv(process.env, requiresSalesforce);
-    console.log(`      Authentication: ${authentication}.`);
     if (requiresSalesforce) {
+      const authentication = configureFromEnv(process.env, true);
+      console.log(`      Authentication: ${authentication}.`);
       const connection = await SalesforceAuthenticator.authenticate();
       console.log(`      Connected to: ${new URL(connection.instanceUrl).hostname}.`);
+    } else {
+      console.log('      Authentication: not required (no Salesforce actions in range).');
     }
   } catch (error: any) {
     console.error(`      FAILED while preparing mappings or authentication: ${error.message}`);

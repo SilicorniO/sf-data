@@ -119,6 +119,27 @@ export function ensureIdentifierField(action) {
   return action;
 }
 
+const SALESFORCE_ACTION_TYPES = new Set(['get', 'insert', 'update', 'upsert', 'delete']);
+
+export function isSalesforceActionType(type) {
+  return SALESFORCE_ACTION_TYPES.has(type);
+}
+
+// Mirrors the daemon's check: from/to select actions by name (case-insensitive), and a
+// range that cannot be resolved falls back to every action, so auth is never skipped by mistake.
+export function rangeRequiresSalesforce(actions, fromTask, toTask) {
+  const findIndex = name => actions.findIndex(
+    action => String(action.name ?? '').toLocaleLowerCase() === String(name).trim().toLocaleLowerCase()
+  );
+  let start = fromTask ? findIndex(fromTask) : 0;
+  let end = toTask ? findIndex(toTask) : actions.length - 1;
+  if (start < 0 || end < 0 || start > end) {
+    start = 0;
+    end = actions.length - 1;
+  }
+  return actions.slice(start, end + 1).some(action => isSalesforceActionType(action.type));
+}
+
 export function actionDescription(action) {
   if (action.type === 'get') return `Salesforce → ${action.outputSheet || 'output sheet'}`;
   if (action.type === 'transform') {

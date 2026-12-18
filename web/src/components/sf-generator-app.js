@@ -1,6 +1,6 @@
 import * as Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import { ACTION_TYPES, actionDescription, createAction, sheetCatalog } from '../actions.js';
+import { ACTION_TYPES, actionDescription, createAction, rangeRequiresSalesforce, sheetCatalog } from '../actions.js';
 import { notify, persistDraft, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
 import { analyzeSharedScript, buildSharedScript, generateYaml, parseSharedScript, parseYaml } from '../yaml.js';
 import { esc, toast } from '../utils.js';
@@ -305,7 +305,7 @@ class SfGeneratorApp extends HTMLElement {
         <div><p class="eyebrow">Step 1</p><h2>Application settings</h2></div>
         <span class="status-pill">Required</span>
       </div>
-      <p class="section-intro">Choose how Salesforce operations run. Authentication uses environment credentials when present, otherwise the active default org from <code>sf</code>.</p>
+      <p class="section-intro">Choose how Salesforce operations run. Authentication uses environment credentials when present, otherwise the active default org from <code>sf</code>. These settings only apply to Salesforce actions (GET, INSERT, UPDATE, UPSERT, DELETE); pipelines that only transform local files run without an org.</p>
       <div class="card form-grid two">
         <label class="field">
           <span>Processing type <b>*</b></span>
@@ -470,6 +470,7 @@ class SfGeneratorApp extends HTMLElement {
     const run = this.run;
     const orgs = auth.orgs || [];
     const actions = state.actions;
+    const needsSalesforce = rangeRequiresSalesforce(actions, run.fromTask, run.toTask);
 
     const sourceOption = (value, label, disabled = false) => `
       <label class="run-source ${run.source === value ? 'active' : ''} ${disabled ? 'disabled' : ''}">
@@ -511,6 +512,7 @@ class SfGeneratorApp extends HTMLElement {
       <p class="section-intro">Runs the pipeline in the daemon's folder. The current <code>conf.yaml</code>${state.actions.some(a => actionUsesScript(a)) ? ' and <code>scripts.js</code>' : ''} are written before execution, exactly as if you had saved and run the CLI there. Place input files in the <code>input/</code> subfolder of the daemon folder; results are written to <code>output/</code>.</p>
 
       <div class="card run-config">
+        ${needsSalesforce ? `
         <div class="run-field-group">
           <span class="run-label">Authentication</span>
           <div class="run-sources">
@@ -520,7 +522,11 @@ class SfGeneratorApp extends HTMLElement {
           </div>
         </div>
         ${orgs.length ? orgPicker : ''}
-        ${pasteFields}
+        ${pasteFields}` : `
+        <div class="run-field-group">
+          <span class="run-label">Authentication</span>
+          <small class="hint">No Salesforce connection needed: this range only transforms local files.</small>
+        </div>`}
 
         <div class="run-field-group">
           <span class="run-label">Action range (optional)</span>
@@ -544,7 +550,7 @@ class SfGeneratorApp extends HTMLElement {
 
         <div class="run-actions">
           <button class="button primary" data-run-start ${!valid || run.running || run.checking ? 'disabled' : ''}>
-            ${run.running ? 'Running…' : run.checking ? 'Checking org…' : '▶ Run pipeline'}
+            ${run.running ? 'Running…' : run.checking ? 'Checking…' : '▶ Run pipeline'}
           </button>
           ${run.running ? `<button class="button" data-run-stop ${run.stopping ? 'disabled' : ''}>${run.stopping ? 'Stopping…' : '■ Stop'}</button>` : ''}
           ${valid ? '' : '<span class="field-error">Fix configuration issues before running.</span>'}
@@ -716,9 +722,10 @@ class SfGeneratorApp extends HTMLElement {
     const token = this.querySelector('[data-run-token]');
     token?.addEventListener('input', () => { this.run.accessToken = token.value; });
     const from = this.querySelector('[data-run-from]');
-    from?.addEventListener('change', () => { this.run.fromTask = from.value || undefined; });
+    // Re-render on range change: whether the Authentication block is needed depends on it.
+    from?.addEventListener('change', () => { this.run.fromTask = from.value || undefined; this.render(); });
     const to = this.querySelector('[data-run-to]');
-    to?.addEventListener('change', () => { this.run.toTask = to.value || undefined; });
+    to?.addEventListener('change', () => { this.run.toTask = to.value || undefined; this.render(); });
     this.querySelector('[data-run-start]')?.addEventListener('click', () => this.startRun());
     this.querySelector('[data-run-stop]')?.addEventListener('click', () => this.stopRun());
   }
@@ -748,19 +755,24 @@ class SfGeneratorApp extends HTMLElement {
       return;
     }
     const hasTransform = state.actions.some(action => actionUsesScript(action));
+    const needsSalesforce = rangeRequiresSalesforce(state.actions, this.run.fromTask, this.run.toTask);
 
-    // Build the auth payload from the selected source.
-    const auth = { source: this.run.source };
-    if (this.run.source === 'sf') {
-      if (!this.run.org) { toast('Pick a Salesforce org first.', 'warning'); return; }
-      auth.org = this.run.org;
-    } else if (this.run.source === 'paste') {
-      if (!this.run.instanceUrl || !this.run.accessToken) {
-        toast('Enter an instance URL and access token.', 'warning');
-        return;
+    // Build the auth payload from the selected source. A range with no Salesforce actions
+    // runs locally, so no org or token is sent.
+    let auth;
+    if (needsSalesforce) {
+      auth = { source: this.run.source };
+      if (this.run.source === 'sf') {
+        if (!this.run.org) { toast('Pick a Salesforce org first.', 'warning'); return; }
+        auth.org = this.run.org;
+      } else if (this.run.source === 'paste') {
+        if (!this.run.instanceUrl || !this.run.accessToken) {
+          toast('Enter an instance URL and access token.', 'warning');
+          return;
+        }
+        auth.instanceUrl = this.run.instanceUrl;
+        auth.accessToken = this.run.accessToken;
       }
-      auth.instanceUrl = this.run.instanceUrl;
-      auth.accessToken = this.run.accessToken;
     }
 
     // Ask the daemon which data-modifying actions the range contains and, if any, whether
@@ -779,12 +791,15 @@ class SfGeneratorApp extends HTMLElement {
       this.render();
     }
 
-    // Confirm before writing files and hitting the org.
-    const host = preflight.domain || this.confirmHost(auth);
+    // Confirm before writing files and hitting the org. The daemon has the final say on
+    // whether the range touches Salesforce.
+    const target = preflight.requiresSalesforce === false
+      ? 'locally'
+      : `against ${preflight.domain || this.confirmHost(auth)}`;
     const rangeText = this.run.fromTask || this.run.toTask
       ? ` (range: ${this.run.fromTask || 'first'} → ${this.run.toTask || 'last'})`
       : '';
-    if (!confirm(`Run ${state.actions.length} action(s)${rangeText} against ${host}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`)) {
+    if (!confirm(`Run ${state.actions.length} action(s)${rangeText} ${target}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`)) {
       return;
     }
 
@@ -842,10 +857,10 @@ class SfGeneratorApp extends HTMLElement {
   }
 
   confirmHost(auth) {
-    if (auth.source === 'paste' && auth.instanceUrl) {
+    if (auth?.source === 'paste' && auth.instanceUrl) {
       try { return new URL(auth.instanceUrl).host; } catch { return auth.instanceUrl; }
     }
-    if (auth.source === 'sf') {
+    if (auth?.source === 'sf') {
       const org = (this.auth?.orgs || []).find(o => (o.alias || o.username) === auth.org);
       if (org) { try { return new URL(org.instanceUrl).host; } catch { return org.instanceUrl; } }
       return auth.org;

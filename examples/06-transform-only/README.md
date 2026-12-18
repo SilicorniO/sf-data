@@ -14,3 +14,6 @@ node dist/Index.js \
 The source remains available as `employees.csv`; the transformed rows are written
 to `employees-transformed.csv`. Script exceptions are captured in the transform
 action's error CSV.
+
+The same applies in the browser UI (`sfdata --ui`): the pipeline has no Salesforce
+actions, so the Run tab hides the authentication options and runs without an org.

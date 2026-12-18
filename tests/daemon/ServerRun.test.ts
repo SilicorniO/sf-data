@@ -93,6 +93,18 @@ suite('UI daemon run endpoint', () => {
     expect(fs.existsSync(path.join(workFolder, 'output', 'employees-transformed.csv'))).toBe(true);
   });
 
+  it('runs a transform-only pipeline with no auth and no Salesforce org selected', async () => {
+    const yaml = fs.readFileSync(path.join(EXAMPLE, 'conf.yaml'), 'utf8');
+    const script = fs.readFileSync(path.join(EXAMPLE, 'scripts.js'), 'utf8');
+
+    // An "sf" source without an org is what the UI sends when no org is picked.
+    const { status, text } = await postRun({ yaml, script, hasTransform: true, auth: { source: 'sf' } });
+
+    expect(status).toBe(200);
+    expect(text).toContain('Authentication: not required');
+    expect(text).toContain('Pipeline finished successfully.');
+  });
+
   it('rejects a run with a missing YAML', async () => {
     const { status } = await postRun({ auth: { source: 'env' } });
     expect(status).toBe(400);

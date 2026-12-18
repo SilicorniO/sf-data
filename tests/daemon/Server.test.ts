@@ -8,6 +8,7 @@ import {
   detectEnvCredential,
   listWriteOperations,
   productionGateError,
+  rangeRequiresSalesforce,
   readFolderConfig,
   writeFolderConfig,
 } from '../../src/daemon/Server';
@@ -173,6 +174,29 @@ describe('listWriteOperations', () => {
 
   it('rejects unparsable YAML', () => {
     expect(() => listWriteOperations('actions: [')).toThrow(/Invalid YAML/);
+  });
+});
+
+describe('rangeRequiresSalesforce', () => {
+  it('is true when the range has a get or a write action', () => {
+    expect(rangeRequiresSalesforce(PIPELINE_YAML)).toBe(true);
+    expect(rangeRequiresSalesforce(PIPELINE_YAML, 'Fetch', 'Fetch')).toBe(true);
+    expect(rangeRequiresSalesforce(PIPELINE_YAML, 'Shape', 'Fix')).toBe(true);
+  });
+
+  it('is false when the range only has local actions', () => {
+    expect(rangeRequiresSalesforce(PIPELINE_YAML, 'Shape', 'Shape')).toBe(false);
+    expect(rangeRequiresSalesforce(PIPELINE_YAML, 3, 3)).toBe(false);
+    expect(rangeRequiresSalesforce('actions:\n  - name: "T"\n    type: "transform"\n')).toBe(false);
+    expect(rangeRequiresSalesforce('actions: []\n')).toBe(false);
+  });
+
+  it('considers every action when the range cannot be resolved', () => {
+    expect(rangeRequiresSalesforce(PIPELINE_YAML, 'Missing')).toBe(true);
+  });
+
+  it('rejects unparsable YAML', () => {
+    expect(() => rangeRequiresSalesforce('actions: [')).toThrow(/Invalid YAML/);
   });
 });
 

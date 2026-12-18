@@ -162,6 +162,9 @@ Open the **Run** tab to execute the current configuration:
      is expired or the CLI is unavailable). Pasted credentials live only in the
      page's memory: they are discarded when you close or reload the page, and are
      never stored in the browser or written to disk.
+- **No org needed for CSV-only runs:** when the selected range has no `get`,
+  `insert`, `update`, `upsert`, or `delete` action, the Authentication options are
+  hidden and the pipeline runs locally without an org or token.
 - Optional **From / To** pickers run a partial range (same as `--fromTask` /
   `--toTask`).
 - **Production orgs:** when the selected range contains `insert`, `update`,
@@ -291,6 +294,9 @@ When no environment credentials are present, the CLI automatically resolves the
 active org access token and instance URL with `sf org display --json` and
 `sf org auth show-access-token --json`. Authentication is independent of
 `processingType` and is verified before the first pipeline action executes.
+When the selected action range has no `get`, `insert`, `update`, `upsert`, or
+`delete` action, authentication is skipped entirely, so CSV-only pipelines run
+without any Salesforce credentials.
 
 Bearer token:
 

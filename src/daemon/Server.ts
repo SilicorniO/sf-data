@@ -28,6 +28,7 @@ const RESULT_MARKER = '__SFDATA_RESULT__';
 const CSV_FILE_SUFFIX = '.csv';
 const EXCEL_FILE_SUFFIXES = ['.xlsx', '.xls', '.xlsm', '.xlsb'];
 const WRITE_ACTION_TYPES = new Set(['insert', 'update', 'upsert', 'delete']);
+const SALESFORCE_ACTION_TYPES = new Set(['get', ...Array.from(WRITE_ACTION_TYPES)]);
 
 /** Classifies the org the given run environment authenticates against. */
 export type OrgDetector = (env: NodeJS.ProcessEnv) => Promise<OrgEnvironment>;
@@ -389,15 +390,15 @@ export async function resolveRunCredentials(auth: RunRequest['auth']): Promise<N
 }
 
 /**
- * Lists the insert / update / upsert / delete actions inside the selected range.
+ * Returns the raw actions inside the selected range with their 0-based positions.
  * Throws when the YAML cannot be parsed. When the range cannot be resolved, every action
- * is considered, so a bad range never hides a data-modifying action.
+ * is returned, so a bad range never hides a Salesforce or data-modifying action.
  */
-export function listWriteOperations(
+function actionsInRange(
   yamlText: string,
   fromTask?: string | number,
   toTask?: string | number
-): WriteOperation[] {
+): Array<{ index: number; action: any }> {
   let parsed: any;
   try {
     parsed = yaml.load(yamlText);
@@ -415,18 +416,44 @@ export function listWriteOperations(
   } catch {
     /* keep the full range */
   }
-  const operations: WriteOperation[] = [];
+  const selected: Array<{ index: number; action: any }> = [];
   for (let index = start; index <= end; index++) {
-    const action = actions[index];
-    if (!WRITE_ACTION_TYPES.has(action?.type)) continue;
-    operations.push({
+    selected.push({ index, action: actions[index] });
+  }
+  return selected;
+}
+
+/**
+ * Lists the insert / update / upsert / delete actions inside the selected range.
+ * Throws when the YAML cannot be parsed.
+ */
+export function listWriteOperations(
+  yamlText: string,
+  fromTask?: string | number,
+  toTask?: string | number
+): WriteOperation[] {
+  return actionsInRange(yamlText, fromTask, toTask)
+    .filter(({ action }) => WRITE_ACTION_TYPES.has(action?.type))
+    .map(({ index, action }) => ({
       index: index + 1,
       name: String(action.name ?? ''),
       type: action.type,
       object: String(action.object ?? ''),
-    });
-  }
-  return operations;
+    }));
+}
+
+/**
+ * True when the selected range contains an action that talks to Salesforce (get or a
+ * write). A range of only local actions (transform, merge, sql, ...) needs no org.
+ * Throws when the YAML cannot be parsed.
+ */
+export function rangeRequiresSalesforce(
+  yamlText: string,
+  fromTask?: string | number,
+  toTask?: string | number
+): boolean {
+  return actionsInRange(yamlText, fromTask, toTask)
+    .some(({ action }) => SALESFORCE_ACTION_TYPES.has(action?.type));
 }
 
 /** Overlays the run env on the daemon folder's .env, mirroring the CLI's dotenv loading. */
@@ -460,15 +487,18 @@ export function productionGateError(
 
 interface PreparedRun {
   env: NodeJS.ProcessEnv;
+  /** False when the range only has local actions, so no credentials were resolved. */
+  requiresSalesforce: boolean;
   writeOperations: WriteOperation[];
   /** Null when the range has no data-modifying actions, so the org was not checked. */
   org: OrgEnvironment | null;
 }
 
 /**
- * Shared by /preflight and /run: resolves credentials, lists the data-modifying actions in
- * the range and, only when there are any, classifies the target org. Sends the error
- * response itself and returns null on failure.
+ * Shared by /preflight and /run: lists the Salesforce and data-modifying actions in the
+ * range, resolves credentials only when a Salesforce action is present, and classifies
+ * the target org only when there are data-modifying actions. Sends the error response
+ * itself and returns null on failure.
  */
 async function prepareRun(
   cwd: string,
@@ -481,21 +511,25 @@ async function prepareRun(
     return null;
   }
 
-  let env: NodeJS.ProcessEnv;
-  try {
-    env = await resolveRunCredentials(body.auth);
-  } catch (error: any) {
-    const status = error instanceof SfTokenError ? 409 : 400;
-    sendJson(response, status, { error: error.message, needsToken: error instanceof SfTokenError });
-    return null;
-  }
-
+  let requiresSalesforce: boolean;
   let writeOperations: WriteOperation[];
   try {
+    requiresSalesforce = rangeRequiresSalesforce(body.yaml, body.fromTask, body.toTask);
     writeOperations = listWriteOperations(body.yaml, body.fromTask, body.toTask);
   } catch (error: any) {
     sendJson(response, 400, { error: error.message });
     return null;
+  }
+
+  let env: NodeJS.ProcessEnv = { ...process.env };
+  if (requiresSalesforce) {
+    try {
+      env = await resolveRunCredentials(body.auth);
+    } catch (error: any) {
+      const status = error instanceof SfTokenError ? 409 : 400;
+      sendJson(response, status, { error: error.message, needsToken: error instanceof SfTokenError });
+      return null;
+    }
   }
 
   let org: OrgEnvironment | null = null;
@@ -509,10 +543,13 @@ async function prepareRun(
       return null;
     }
   }
-  return { env, writeOperations, org };
+  return { env, requiresSalesforce, writeOperations, org };
 }
 
-/** Reports the data-modifying actions in the range and whether the target org is production. */
+/**
+ * Reports whether the range needs Salesforce, its data-modifying actions, and whether the
+ * target org is production.
+ */
 async function handlePreflight(
   cwd: string,
   detectOrg: OrgDetector,
@@ -529,6 +566,7 @@ async function handlePreflight(
   const prepared = await prepareRun(cwd, detectOrg, body, response);
   if (!prepared) return;
   sendJson(response, 200, {
+    requiresSalesforce: prepared.requiresSalesforce,
     writeOperations: prepared.writeOperations,
     domain: prepared.org?.domain ?? null,
     isProduction: prepared.org?.isProduction ?? null,
