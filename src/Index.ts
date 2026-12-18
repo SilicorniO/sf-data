@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ExecConfReader } from './reader/ExecConfReader';
 import { SalesforceAuthenticator } from './salesforce/SalesforceAuthenticator';
+import { configureFromEnv, SalesforceAuthenticationConfigurationError } from './salesforce/AuthConfiguration';
 import { ExcelReader } from './reader/ExcelReader';
 import { CsvReader } from './reader/CsvReader';
 import { CsvGenerator } from './generator/CsvGenerator';
@@ -30,8 +31,6 @@ import { initializeProject } from './init/ProjectInitializer';
 
 const CSV_FILE_SUFFIX = '.csv';
 const EXCEL_FILE_SUFFIXES = ['.xlsx', '.xls', '.xlsm', '.xlsb'];
-
-class SalesforceAuthenticationConfigurationError extends Error {}
 
 interface ResolvedInputs {
   excelFiles: string[];
@@ -374,7 +373,7 @@ async function main(): Promise<void> {
     }
     const offlineActionTypes = new Set(['transform', 'check', 'merge', 'miller', 'table', 'sql']);
     const requiresSalesforce = selectedActions.some(action => !offlineActionTypes.has(action.type));
-    const authentication = configureSalesforceAuthentication(requiresSalesforce);
+    const authentication = configureFromEnv(process.env, requiresSalesforce);
     console.log(`      Authentication: ${authentication}.`);
     if (requiresSalesforce) {
       const connection = await SalesforceAuthenticator.authenticate();
@@ -453,39 +452,6 @@ async function main(): Promise<void> {
   } else {
     console.log('\nPipeline finished successfully.');
   }
-}
-
-function configureSalesforceAuthentication(required: boolean): string {
-  if (process.env.SF_ACCESS_TOKEN) {
-    if (!process.env.SF_INSTANCE_URL) {
-      throw new SalesforceAuthenticationConfigurationError(
-        'SF_INSTANCE_URL is required when using SF_ACCESS_TOKEN.'
-      );
-    }
-    SalesforceAuthenticator.setBearerTokenParams(
-      process.env.SF_ACCESS_TOKEN,
-      process.env.SF_INSTANCE_URL
-    );
-    return 'bearer token from environment';
-  }
-  if (process.env.SF_CLIENT_ID || process.env.SF_CLIENT_SECRET || process.env.SF_INSTANCE_URL) {
-    if (!process.env.SF_CLIENT_ID || !process.env.SF_CLIENT_SECRET || !process.env.SF_INSTANCE_URL) {
-      throw new SalesforceAuthenticationConfigurationError(
-        'SF_CLIENT_ID, SF_CLIENT_SECRET, and SF_INSTANCE_URL must be provided together.'
-      );
-    }
-    SalesforceAuthenticator.setClientCredentialsParams(
-      process.env.SF_CLIENT_ID,
-      process.env.SF_CLIENT_SECRET,
-      process.env.SF_INSTANCE_URL
-    );
-    return 'client credentials from environment';
-  }
-  if (required) {
-    SalesforceAuthenticator.setSfCliParams();
-    return 'Salesforce CLI active org (environment credentials not found)';
-  }
-  return 'not required (transform-only pipeline)';
 }
 
 function printSalesforceAuthenticationHelp(): void {

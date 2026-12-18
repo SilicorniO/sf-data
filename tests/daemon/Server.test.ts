@@ -2,7 +2,15 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildCliArgs, captureOutput, detectEnvCredential, readFolderConfig, writeFolderConfig } from '../../src/daemon/Server';
+import {
+  buildCliArgs,
+  captureOutput,
+  detectEnvCredential,
+  listWriteOperations,
+  productionGateError,
+  readFolderConfig,
+  writeFolderConfig,
+} from '../../src/daemon/Server';
 
 const temporaryFolders: string[] = [];
 
@@ -106,6 +114,84 @@ describe('readFolderConfig', () => {
     const config = readFolderConfig(folder);
     expect(config.hasConf).toBe(true);
     expect(config.script).toBeNull();
+  });
+});
+
+const PIPELINE_YAML = [
+  'actions:',
+  '  - name: "Fetch"',
+  '    type: "get"',
+  '    outputSheet: "accounts"',
+  '    query: "SELECT Id FROM Account"',
+  '  - name: "Load"',
+  '    type: "insert"',
+  '    object: "Account"',
+  '    inputSheet: "accounts"',
+  '  - name: "Shape"',
+  '    type: "transform"',
+  '    inputSheet: "accounts"',
+  '    outputSheet: "shaped"',
+  '  - name: "Fix"',
+  '    type: "update"',
+  '    object: "Contact"',
+  '    inputSheet: "shaped"',
+  '  - name: "Sync"',
+  '    type: "upsert"',
+  '    object: "Lead"',
+  '    inputSheet: "shaped"',
+  '    externalIdField: "Ext__c"',
+  '  - name: "Purge"',
+  '    type: "delete"',
+  '    object: "Case"',
+  '    inputSheet: "shaped"',
+].join('\n');
+
+describe('listWriteOperations', () => {
+  it('lists only insert/update/upsert/delete actions with their 1-based position', () => {
+    expect(listWriteOperations(PIPELINE_YAML)).toEqual([
+      { index: 2, name: 'Load', type: 'insert', object: 'Account' },
+      { index: 4, name: 'Fix', type: 'update', object: 'Contact' },
+      { index: 5, name: 'Sync', type: 'upsert', object: 'Lead' },
+      { index: 6, name: 'Purge', type: 'delete', object: 'Case' },
+    ]);
+  });
+
+  it('honors the action range by name or index', () => {
+    expect(listWriteOperations(PIPELINE_YAML, 'Shape', 'Sync').map(op => op.name)).toEqual(['Fix', 'Sync']);
+    expect(listWriteOperations(PIPELINE_YAML, 1, 1)).toEqual([]);
+  });
+
+  it('returns nothing for get and offline-only pipelines', () => {
+    const yaml = PIPELINE_YAML.split('\n').slice(0, 5).join('\n');
+    expect(listWriteOperations(yaml)).toEqual([]);
+    expect(listWriteOperations('actions: []\n')).toEqual([]);
+  });
+
+  it('considers every action when the range cannot be resolved', () => {
+    expect(listWriteOperations(PIPELINE_YAML, 'Missing')).toHaveLength(4);
+  });
+
+  it('rejects unparsable YAML', () => {
+    expect(() => listWriteOperations('actions: [')).toThrow(/Invalid YAML/);
+  });
+});
+
+describe('productionGateError', () => {
+  const writes = listWriteOperations(PIPELINE_YAML);
+  const production = { domain: 'acme.my.salesforce.com', isProduction: true, verified: true };
+
+  it('blocks data-modifying operations on production without a matching confirmation', () => {
+    expect(productionGateError(writes, production, undefined)).toMatch(/acme\.my\.salesforce\.com/);
+    expect(productionGateError(writes, production, 'other.my.salesforce.com')).not.toBeNull();
+  });
+
+  it('allows them once the production domain is confirmed', () => {
+    expect(productionGateError(writes, production, 'acme.my.salesforce.com')).toBeNull();
+  });
+
+  it('never blocks sandboxes or runs without data-modifying operations', () => {
+    expect(productionGateError(writes, { ...production, isProduction: false }, undefined)).toBeNull();
+    expect(productionGateError([], production, undefined)).toBeNull();
   });
 });
 

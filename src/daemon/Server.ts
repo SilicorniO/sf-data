@@ -9,9 +9,15 @@ import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
 import { spawn, ChildProcess } from 'child_process';
+import * as dotenv from 'dotenv';
+import * as yaml from 'js-yaml';
 import { listOrgs, resolveOrgToken, SfTokenError } from './SfOrgs';
 import { ExcelReader } from '../reader/ExcelReader';
 import { readCsvHeaders } from '../io/CsvStream';
+import { resolveActionRange } from '../processor/ActionProcessor';
+import { configureFromEnv } from '../salesforce/AuthConfiguration';
+import { SalesforceAuthenticator } from '../salesforce/SalesforceAuthenticator';
+import { detectOrgEnvironment, OrgEnvironment } from '../salesforce/OrgEnvironment';
 
 const DEFAULT_PORT = 3111;
 const CONF_FILE = 'conf.yaml';
@@ -21,10 +27,16 @@ const OUTPUT_FOLDER = './output';
 const RESULT_MARKER = '__SFDATA_RESULT__';
 const CSV_FILE_SUFFIX = '.csv';
 const EXCEL_FILE_SUFFIXES = ['.xlsx', '.xls', '.xlsm', '.xlsb'];
+const WRITE_ACTION_TYPES = new Set(['insert', 'update', 'upsert', 'delete']);
+
+/** Classifies the org the given run environment authenticates against. */
+export type OrgDetector = (env: NodeJS.ProcessEnv) => Promise<OrgEnvironment>;
 
 export interface StartUiServerOptions {
   port?: number;
   cwd?: string;
+  /** Overrides how the target org is classified (tests inject a stub). */
+  detectOrg?: OrgDetector;
 }
 
 export interface RunRequest {
@@ -39,6 +51,17 @@ export interface RunRequest {
   };
   fromTask?: string | number;
   toTask?: string | number;
+  /** Domain the user confirmed in the UI for data-modifying operations on a production org. */
+  confirmedProductionDomain?: string;
+}
+
+/** A data-modifying action in the selected range, as listed in the production confirmation. */
+export interface WriteOperation {
+  /** 1-based position of the action in the configuration. */
+  index: number;
+  name: string;
+  type: string;
+  object: string;
 }
 
 /** Resolves the built generator HTML path, preferring the repo's dist/web output. */
@@ -120,6 +143,7 @@ function resolveCliInvocation(): { command: string; baseArgs: string[] } {
 export function startUiServer(options: StartUiServerOptions = {}): http.Server {
   const port = options.port ?? DEFAULT_PORT;
   const cwd = options.cwd ?? process.cwd();
+  const detectOrg = options.detectOrg ?? detectTargetOrg;
   let running = false;
   // The child process of the in-progress run, so POST /stop can terminate it.
   // Set when a run starts and cleared when it settles; at most one run at a time.
@@ -153,13 +177,17 @@ export function startUiServer(options: StartUiServerOptions = {}): http.Server {
       handleSaveConfig(cwd, request, response);
       return;
     }
+    if (request.method === 'POST' && route === '/preflight') {
+      handlePreflight(cwd, detectOrg, request, response);
+      return;
+    }
     if (request.method === 'POST' && route === '/run') {
       if (running) {
         sendJson(response, 409, { error: 'A pipeline run is already in progress.' });
         return;
       }
       running = true;
-      handleRun(cwd, request, response, child => { currentChild = child; }).finally(() => {
+      handleRun(cwd, detectOrg, request, response, child => { currentChild = child; }).finally(() => {
         running = false;
         currentChild = null;
       });
@@ -337,8 +365,180 @@ async function handleAuth(cwd: string, response: http.ServerResponse): Promise<v
   sendJson(response, 200, { envCredential, sfAvailable, orgs, recommendedSource });
 }
 
+/**
+ * Builds the child-process environment for a run from the selected auth source. Pasted
+ * and sf-resolved tokens are placed only in this per-run copy, never persisted.
+ * For the `env` source, process env / .env resolution is left to the CLI itself.
+ */
+export async function resolveRunCredentials(auth: RunRequest['auth']): Promise<NodeJS.ProcessEnv> {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const source = auth?.source ?? 'env';
+  if (source === 'sf') {
+    if (!auth?.org) throw new Error('No Salesforce org selected.');
+    const token = await resolveOrgToken(auth.org);
+    env.SF_ACCESS_TOKEN = token.accessToken;
+    env.SF_INSTANCE_URL = token.instanceUrl;
+  } else if (source === 'paste') {
+    if (!auth?.accessToken || !auth?.instanceUrl) {
+      throw new Error('Both an access token and instance URL are required.');
+    }
+    env.SF_ACCESS_TOKEN = auth.accessToken;
+    env.SF_INSTANCE_URL = auth.instanceUrl;
+  }
+  return env;
+}
+
+/**
+ * Lists the insert / update / upsert / delete actions inside the selected range.
+ * Throws when the YAML cannot be parsed. When the range cannot be resolved, every action
+ * is considered, so a bad range never hides a data-modifying action.
+ */
+export function listWriteOperations(
+  yamlText: string,
+  fromTask?: string | number,
+  toTask?: string | number
+): WriteOperation[] {
+  let parsed: any;
+  try {
+    parsed = yaml.load(yamlText);
+  } catch (error: any) {
+    throw new Error(`Invalid YAML configuration: ${error.message}`);
+  }
+  const actions: any[] = Array.isArray(parsed?.actions) ? parsed.actions : [];
+  const named = actions.map(action => ({ name: String(action?.name ?? '') }));
+  const toSelector = (value?: string | number) =>
+    value === undefined || value === '' ? undefined : String(value);
+  let start = 0;
+  let end = actions.length - 1;
+  try {
+    ({ start, end } = resolveActionRange(named, toSelector(fromTask), toSelector(toTask)));
+  } catch {
+    /* keep the full range */
+  }
+  const operations: WriteOperation[] = [];
+  for (let index = start; index <= end; index++) {
+    const action = actions[index];
+    if (!WRITE_ACTION_TYPES.has(action?.type)) continue;
+    operations.push({
+      index: index + 1,
+      name: String(action.name ?? ''),
+      type: action.type,
+      object: String(action.object ?? ''),
+    });
+  }
+  return operations;
+}
+
+/** Overlays the run env on the daemon folder's .env, mirroring the CLI's dotenv loading. */
+function withFolderDotEnv(cwd: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  let fromFile: Record<string, string> = {};
+  try {
+    fromFile = dotenv.parse(fs.readFileSync(path.join(cwd, '.env'), 'utf8'));
+  } catch {
+    /* no .env in the daemon folder */
+  }
+  return { ...fromFile, ...env };
+}
+
+/** Default {@link OrgDetector}: authenticates like the CLI and asks the org whether it is a sandbox. */
+async function detectTargetOrg(env: NodeJS.ProcessEnv): Promise<OrgEnvironment> {
+  configureFromEnv(env, true);
+  const connection = await SalesforceAuthenticator.authenticate();
+  return detectOrgEnvironment(connection);
+}
+
+/** Returns why a run must not start without a production confirmation, or null when it may. */
+export function productionGateError(
+  writeOperations: WriteOperation[],
+  org: OrgEnvironment | null,
+  confirmedDomain: string | undefined
+): string | null {
+  if (!writeOperations.length || !org?.isProduction) return null;
+  if (confirmedDomain === org.domain) return null;
+  return `Data-modifying operations on production org ${org.domain} must be confirmed in the UI before running.`;
+}
+
+interface PreparedRun {
+  env: NodeJS.ProcessEnv;
+  writeOperations: WriteOperation[];
+  /** Null when the range has no data-modifying actions, so the org was not checked. */
+  org: OrgEnvironment | null;
+}
+
+/**
+ * Shared by /preflight and /run: resolves credentials, lists the data-modifying actions in
+ * the range and, only when there are any, classifies the target org. Sends the error
+ * response itself and returns null on failure.
+ */
+async function prepareRun(
+  cwd: string,
+  detectOrg: OrgDetector,
+  body: RunRequest,
+  response: http.ServerResponse
+): Promise<PreparedRun | null> {
+  if (!body.yaml || !body.yaml.trim()) {
+    sendJson(response, 400, { error: 'Missing YAML configuration.' });
+    return null;
+  }
+
+  let env: NodeJS.ProcessEnv;
+  try {
+    env = await resolveRunCredentials(body.auth);
+  } catch (error: any) {
+    const status = error instanceof SfTokenError ? 409 : 400;
+    sendJson(response, status, { error: error.message, needsToken: error instanceof SfTokenError });
+    return null;
+  }
+
+  let writeOperations: WriteOperation[];
+  try {
+    writeOperations = listWriteOperations(body.yaml, body.fromTask, body.toTask);
+  } catch (error: any) {
+    sendJson(response, 400, { error: error.message });
+    return null;
+  }
+
+  let org: OrgEnvironment | null = null;
+  if (writeOperations.length) {
+    try {
+      org = await detectOrg(withFolderDotEnv(cwd, env));
+    } catch (error: any) {
+      sendJson(response, 400, {
+        error: `Could not connect to Salesforce to check whether the org is production: ${error.message}`,
+      });
+      return null;
+    }
+  }
+  return { env, writeOperations, org };
+}
+
+/** Reports the data-modifying actions in the range and whether the target org is production. */
+async function handlePreflight(
+  cwd: string,
+  detectOrg: OrgDetector,
+  request: http.IncomingMessage,
+  response: http.ServerResponse
+): Promise<void> {
+  let body: RunRequest;
+  try {
+    body = await readJsonBody(request);
+  } catch (error: any) {
+    sendJson(response, 400, { error: error.message });
+    return;
+  }
+  const prepared = await prepareRun(cwd, detectOrg, body, response);
+  if (!prepared) return;
+  sendJson(response, 200, {
+    writeOperations: prepared.writeOperations,
+    domain: prepared.org?.domain ?? null,
+    isProduction: prepared.org?.isProduction ?? null,
+    verified: prepared.org?.verified ?? false,
+  });
+}
+
 async function handleRun(
   cwd: string,
+  detectOrg: OrgDetector,
   request: http.IncomingMessage,
   response: http.ServerResponse,
   setChild: (child: ChildProcess | null) => void
@@ -351,31 +551,19 @@ async function handleRun(
     return;
   }
 
-  if (!body.yaml || !body.yaml.trim()) {
-    sendJson(response, 400, { error: 'Missing YAML configuration.' });
-    return;
-  }
-
-  // Resolve authentication before touching disk so an auth failure aborts cleanly.
-  let env: NodeJS.ProcessEnv = { ...process.env };
-  const source = body.auth?.source ?? 'env';
-  try {
-    if (source === 'sf') {
-      if (!body.auth?.org) throw new Error('No Salesforce org selected.');
-      const token = await resolveOrgToken(body.auth.org);
-      env.SF_ACCESS_TOKEN = token.accessToken;
-      env.SF_INSTANCE_URL = token.instanceUrl;
-    } else if (source === 'paste') {
-      if (!body.auth?.accessToken || !body.auth?.instanceUrl) {
-        throw new Error('Both an access token and instance URL are required.');
-      }
-      env.SF_ACCESS_TOKEN = body.auth.accessToken;
-      env.SF_INSTANCE_URL = body.auth.instanceUrl;
-    }
-    // source === 'env': leave process env / .env resolution to the CLI itself.
-  } catch (error: any) {
-    const status = error instanceof SfTokenError ? 409 : 400;
-    sendJson(response, status, { error: error.message, needsToken: error instanceof SfTokenError });
+  // Resolve authentication and the production gate before touching disk, so a failure
+  // or a missing confirmation aborts cleanly without writing files or starting the CLI.
+  const prepared = await prepareRun(cwd, detectOrg, body, response);
+  if (!prepared) return;
+  const { env, writeOperations, org } = prepared;
+  const gateError = productionGateError(writeOperations, org, body.confirmedProductionDomain);
+  if (gateError) {
+    sendJson(response, 409, {
+      error: gateError,
+      needsProductionConfirmation: true,
+      domain: org?.domain ?? null,
+      writeOperations,
+    });
     return;
   }
 
@@ -383,7 +571,7 @@ async function handleRun(
   // Ensure the input folder exists so a pipeline with no input files (e.g. starting
   // with a get action) does not fail when the CLI scans a missing "./input" folder.
   try {
-    writeFolderConfig(cwd, { yaml: body.yaml, script: body.script, hasTransform: body.hasTransform });
+    writeFolderConfig(cwd, { yaml: body.yaml!, script: body.script, hasTransform: body.hasTransform });
     fs.mkdirSync(path.join(cwd, INPUT_FOLDER), { recursive: true });
   } catch (error: any) {
     sendJson(response, 500, { error: `Could not write configuration files: ${error.message}` });

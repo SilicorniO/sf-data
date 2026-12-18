@@ -4,7 +4,7 @@
 // daemon it is same-origin with these endpoints; when opened as a file:// document there
 // is no daemon and execution is disabled.
 
-const SESSION_KEY = 'sfdata.execute.session.v1';
+const LEGACY_SESSION_KEY = 'sfdata.execute.session.v1';
 const RESULT_MARKER = '__SFDATA_RESULT__';
 
 /** True when the page is served over http(s) (i.e. potentially by the daemon). */
@@ -67,26 +67,50 @@ export async function saveConfig(payload) {
   return response.json();
 }
 
-/** Session-scoped credential store (sessionStorage): pasted token + instance URL. */
-export function loadSession() {
+/**
+ * Removes the pasted credentials earlier builds kept in sessionStorage. Pasted tokens now
+ * live only in page memory and are discarded when the page is closed or reloaded.
+ */
+export function clearLegacySession() {
   try {
-    return JSON.parse(sessionStorage.getItem(SESSION_KEY)) || {};
+    sessionStorage.removeItem(LEGACY_SESSION_KEY);
   } catch {
-    return {};
-  }
-}
-
-export function saveSession(data) {
-  try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(data));
-  } catch {
-    /* ignore quota / disabled storage */
+    /* ignore disabled storage */
   }
 }
 
 /**
+ * Asks the daemon which data-modifying actions the run would execute and, when there are
+ * any, whether the target org is production.
+ * @param payload { yaml, auth, fromTask?, toTask? }
+ * @returns { writeOperations: [{index,name,type,object}], domain, isProduction, verified }
+ */
+export async function preflightRun(payload) {
+  const response = await fetch('/preflight', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    let message = `Preflight failed (${response.status})`;
+    let needsToken = false;
+    try {
+      const error = await response.json();
+      message = error.error || message;
+      needsToken = Boolean(error.needsToken);
+    } catch {
+      /* keep default message */
+    }
+    const error = new Error(message);
+    error.needsToken = needsToken;
+    throw error;
+  }
+  return response.json();
+}
+
+/**
  * Starts a run and streams the daemon's output.
- * @param payload  { yaml, script?, hasTransform, auth, fromTask?, toTask? }
+ * @param payload  { yaml, script?, hasTransform, auth, fromTask?, toTask?, confirmedProductionDomain? }
  * @param handlers { onLine(text), onResult({exitCode,status,outputs}) }
  * @returns the parsed result object, or throws on transport / pre-run failure.
  */

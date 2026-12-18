@@ -4,7 +4,7 @@ import { ACTION_TYPES, actionDescription, createAction, sheetCatalog } from '../
 import { notify, persistDraft, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
 import { analyzeSharedScript, buildSharedScript, generateYaml, parseSharedScript, parseYaml } from '../yaml.js';
 import { esc, toast } from '../utils.js';
-import { checkDaemon, daemonPossible, fetchAuth, fetchConfig, fetchInputs, loadSession, saveSession, saveConfig, runPipeline, stopPipeline } from '../execute.js';
+import { checkDaemon, clearLegacySession, daemonPossible, fetchAuth, fetchConfig, fetchInputs, preflightRun, saveConfig, runPipeline, stopPipeline } from '../execute.js';
 import './sf-action-modal.js';
 import './sf-diagram-panel.js';
 
@@ -12,6 +12,16 @@ import './sf-diagram-panel.js';
 // Both transforms and checks are stitched into scripts.js and loaded from it.
 function actionUsesScript(action) {
   return action.type === 'transform' || action.type === 'check';
+}
+
+// Confirmation shown before data-modifying operations run against a production org:
+// only the target domain and the operations, so the user can check they are right.
+function productionConfirmMessage({ domain, verified, writeOperations }) {
+  const operations = writeOperations
+    .map(op => `  ${op.index}. ${op.type} ${op.object} (${op.name})`)
+    .join('\n');
+  const unverified = verified ? '' : '\nThe org type could not be confirmed, so it is treated as production.\n';
+  return `Production org: ${domain}\n${unverified}\nThese operations will modify data:\n${operations}`;
 }
 
 class SfGeneratorApp extends HTMLElement {
@@ -28,14 +38,17 @@ class SfGeneratorApp extends HTMLElement {
       source: 'sf',
       org: '',
       running: false,
+      checking: false,
       stopping: false,
       logLines: [],
       result: null,
       error: '',
+      // Pasted credentials live only in memory: they are discarded when the page is
+      // closed or reloaded and are never persisted to browser storage or disk.
+      instanceUrl: '',
+      accessToken: '',
     };
-    const session = loadSession();
-    this.run.instanceUrl = session.instanceUrl || '';
-    this.run.accessToken = session.accessToken || '';
+    clearLegacySession();
   }
 
   connectedCallback() {
@@ -443,12 +456,12 @@ class SfGeneratorApp extends HTMLElement {
       <div class="run-paste ${run.source === 'paste' ? '' : 'hidden'}">
         <label class="field">
           <span>Instance URL</span>
-          <input data-run-instance value="${esc(run.instanceUrl || '')}" placeholder="https://your-domain.my.salesforce.com">
+          <input data-run-instance autocomplete="off" value="${esc(run.instanceUrl || '')}" placeholder="https://your-domain.my.salesforce.com">
         </label>
         <label class="field">
           <span>Access token</span>
-          <input data-run-token type="password" value="${esc(run.accessToken || '')}" placeholder="Bearer access token">
-          <small class="hint">Kept only for this browser session; never written to disk or the config draft.</small>
+          <input data-run-token type="password" autocomplete="off" value="${esc(run.accessToken || '')}" placeholder="Bearer access token">
+          <small class="hint">Kept in memory for this page only; discarded when you close or reload it. Never written to disk.</small>
         </label>
       </div>`;
 
@@ -492,8 +505,8 @@ class SfGeneratorApp extends HTMLElement {
         </div>
 
         <div class="run-actions">
-          <button class="button primary" data-run-start ${!valid || run.running ? 'disabled' : ''}>
-            ${run.running ? 'Running…' : '▶ Run pipeline'}
+          <button class="button primary" data-run-start ${!valid || run.running || run.checking ? 'disabled' : ''}>
+            ${run.running ? 'Running…' : run.checking ? 'Checking org…' : '▶ Run pipeline'}
           </button>
           ${run.running ? `<button class="button" data-run-stop ${run.stopping ? 'disabled' : ''}>${run.stopping ? 'Stopping…' : '■ Stop'}</button>` : ''}
           ${valid ? '' : '<span class="field-error">Fix configuration issues before running.</span>'}
@@ -661,15 +674,9 @@ class SfGeneratorApp extends HTMLElement {
     const orgSelect = this.querySelector('[data-run-org]');
     orgSelect?.addEventListener('change', () => { this.run.org = orgSelect.value; });
     const instance = this.querySelector('[data-run-instance]');
-    instance?.addEventListener('input', () => {
-      this.run.instanceUrl = instance.value;
-      saveSession({ instanceUrl: this.run.instanceUrl, accessToken: this.run.accessToken });
-    });
+    instance?.addEventListener('input', () => { this.run.instanceUrl = instance.value; });
     const token = this.querySelector('[data-run-token]');
-    token?.addEventListener('input', () => {
-      this.run.accessToken = token.value;
-      saveSession({ instanceUrl: this.run.instanceUrl, accessToken: this.run.accessToken });
-    });
+    token?.addEventListener('input', () => { this.run.accessToken = token.value; });
     const from = this.querySelector('[data-run-from]');
     from?.addEventListener('change', () => { this.run.fromTask = from.value || undefined; });
     const to = this.querySelector('[data-run-to]');
@@ -696,7 +703,7 @@ class SfGeneratorApp extends HTMLElement {
   }
 
   async startRun() {
-    if (this.run.running) return;
+    if (this.run.running || this.run.checking) return;
     const result = generateYaml(state);
     if (!result.valid) {
       toast('Fix configuration issues before running.', 'warning');
@@ -718,13 +725,35 @@ class SfGeneratorApp extends HTMLElement {
       auth.accessToken = this.run.accessToken;
     }
 
+    // Ask the daemon which data-modifying actions the range contains and, if any, whether
+    // the target org is production.
+    let preflight;
+    this.run.checking = true;
+    this.run.error = '';
+    this.render();
+    try {
+      preflight = await preflightRun({ yaml: result.yaml, auth, fromTask: this.run.fromTask, toTask: this.run.toTask });
+    } catch (error) {
+      this.handleRunError(error);
+      return;
+    } finally {
+      this.run.checking = false;
+      this.render();
+    }
+
     // Confirm before writing files and hitting the org.
-    const host = this.confirmHost(auth);
+    const host = preflight.domain || this.confirmHost(auth);
     const rangeText = this.run.fromTask || this.run.toTask
       ? ` (range: ${this.run.fromTask || 'first'} → ${this.run.toTask || 'last'})`
       : '';
     if (!confirm(`Run ${state.actions.length} action(s)${rangeText} against ${host}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`)) {
       return;
+    }
+
+    let confirmedProductionDomain;
+    if (preflight.isProduction && preflight.writeOperations.length) {
+      if (!confirm(productionConfirmMessage(preflight))) return;
+      confirmedProductionDomain = preflight.domain;
     }
 
     this.run.running = true;
@@ -752,20 +781,25 @@ class SfGeneratorApp extends HTMLElement {
           auth,
           fromTask: this.run.fromTask,
           toTask: this.run.toTask,
+          confirmedProductionDomain,
         },
         { onLine: appendLine, onResult: res => { this.run.result = res; } }
       );
       this.run.result = runResult || this.run.result;
     } catch (error) {
-      this.run.error = error.message;
-      if (error.needsToken) {
-        this.run.source = 'paste';
-        toast('That org needs a fresh login. Paste a token instead.', 'warning', 6000);
-      }
+      this.handleRunError(error);
     } finally {
       this.run.running = false;
       this.run.stopping = false;
       this.render();
+    }
+  }
+
+  handleRunError(error) {
+    this.run.error = error.message;
+    if (error.needsToken) {
+      this.run.source = 'paste';
+      toast('That org needs a fresh login. Paste a token instead.', 'warning', 6000);
     }
   }
 

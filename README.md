@@ -159,10 +159,18 @@ Open the **Run** tab to execute the current configuration:
   2. an authorized Salesforce CLI org (pick one from the **org picker**; a fresh
      access token is fetched for it at run time),
   3. a **pasted** bearer token + instance URL (also used when a picked org's token
-     is expired or the CLI is unavailable). Pasted credentials are kept only for the
-     browser session and are never written to disk.
+     is expired or the CLI is unavailable). Pasted credentials live only in the
+     page's memory: they are discarded when you close or reload the page, and are
+     never stored in the browser or written to disk.
 - Optional **From / To** pickers run a partial range (same as `--fromTask` /
   `--toTask`).
+- **Production orgs:** when the selected range contains `insert`, `update`,
+  `upsert`, or `delete` actions, the daemon asks Salesforce whether the target org
+  is a sandbox (`Organization.IsSandbox`). On a production org, the run starts only
+  after you accept a confirmation that lists those operations and the domain they
+  will run against. An org whose type cannot be read is treated as production.
+  Ranges with only `get` and offline actions need no extra confirmation. This check
+  applies to runs started from the UI; direct CLI runs are unchanged.
 - On Run, the daemon writes `conf.yaml` (and `scripts.js` when a `transform` or
   `check` action exists) and runs the CLI with `--inputFolder ./input
   --outputFolder ./output`. Place inputs in `input/`. Results are written to
