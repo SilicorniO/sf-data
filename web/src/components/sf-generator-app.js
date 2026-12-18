@@ -133,6 +133,7 @@ class SfGeneratorApp extends HTMLElement {
     this.validation = result;
     if (result.valid) this.lastValidYaml = result.yaml;
     this.updateDocumentTitle();
+    const focus = this.captureFocus();
     this.rendering = true;
     this.innerHTML = `
       <header class="app-header">
@@ -176,6 +177,43 @@ class SfGeneratorApp extends HTMLElement {
       <div id="toast" class="toast" role="status" aria-live="polite"></div>`;
     this.rendering = false;
     this.bind();
+    this.restoreFocus(focus);
+  }
+
+  // render() rebuilds the whole DOM, so the field being typed in is replaced by a fresh,
+  // unfocused copy. Remember it by its data-* attribute so it can be found again.
+  captureFocus() {
+    const active = document.activeElement;
+    if (!active || !this.contains(active) || !active.matches('input, textarea, select')) return null;
+    if (active.hasAttribute('data-project-name-input')) return null;
+    const attribute = Array.from(active.attributes).find(attr => attr.name.startsWith('data-'));
+    if (!attribute) return null;
+    let selection = null;
+    try {
+      if (active.selectionStart !== null && active.selectionStart !== undefined) {
+        selection = [active.selectionStart, active.selectionEnd];
+      }
+    } catch {
+      /* number inputs and others without a text caret */
+    }
+    return {
+      selector: `${active.tagName.toLowerCase()}[${attribute.name}="${CSS.escape(attribute.value)}"]`,
+      selection,
+    };
+  }
+
+  restoreFocus(focus) {
+    if (!focus) return;
+    const { selector, selection } = focus;
+    const element = this.querySelector(selector);
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    if (!selection) return;
+    try {
+      element.setSelectionRange(...selection);
+    } catch {
+      /* element type does not support a text selection */
+    }
   }
 
   projectTitle() {
