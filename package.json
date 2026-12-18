@@ -5,16 +5,20 @@
   "preferGlobal": true,
   "main": "./src/Index.js",
   "bin": {
-    "sfdata": "./dist/Index.js"
+    "sfdata": "./dist/Index.js",
+    "sfdataui": "./dist/IndexUi.js"
   },
   "scripts": {
     "test": "vitest run",
     "build": "npm run build:cli && npm run build:web",
     "build:cli": "npx tsc && node scripts/copy-ai.mjs",
     "build:web": "node web/build.mjs",
-    "build:executables": "npm run build && pkg .",
+    "build:executables": "npm run build && npm run pkg:sfdata && npm run pkg:sfdataui",
+    "pkg:sfdata": "pkg .",
+    "pkg:sfdataui": "pkg dist/IndexUi.js --config package.json --output dist-exec/sf-data-ui",
     "dev:web": "npm run build:web && npx serve dist/web -l 3001 --no-port-switching",
-    "ui": "npm run build && node dist/Index.js --ui"
+    "ui": "npm run build && node dist/Index.js --ui",
+    "sfdataui": "npm run build && node dist/IndexUi.js"
   },
   "keywords": [],
   "author": "",

@@ -82,24 +82,68 @@ from that same folder:
 sfdata --ui
 ```
 
+## UI-only executable (`sfdataui`)
+
+`sfdataui` is a second executable built from the same code for people who only use
+the browser builder. It always starts the builder (there is no `--ui` flag) and has
+no pipeline options, so a pipeline can only be run by a person clicking **Run**. AI
+assistants working in the project cannot run pipelines from the shell; the
+scaffolded `AI_GUIDE.md` tells them to edit `conf.yaml` / `scripts.js` and hand
+over to you.
+
+```bash
+sfdataui                    # start the builder in the current folder and open the browser
+sfdataui ~/projects/import  # start it for another folder
+sfdataui --port 4000        # another port (or PORT=4000 sfdataui)
+sfdataui --no-open          # only print the URL
+sfdataui init               # scaffold a project in the current folder, then exit
+sfdataui init ~/projects/import   # scaffold (and create) another folder
+sfdataui --version
+sfdataui --help
+```
+
+Any other option, such as `-c` or `--ui`, is rejected. The terminal shows the
+builder URL with its access token, so you can reopen the page if you close the
+browser. Stop the builder with Ctrl+C.
+
+Build it with `npm run build:executables` (it produces `sf-data-ui-macos-arm64`,
+`sf-data-ui-linux-x64`, and `sf-data-ui-win-x64.exe` in `dist-exec/`, next to the
+`sfdata` binaries), then install it with its own script:
+
+```bash
+./scripts/install-sfdataui.sh                 # or pass the binary path
+```
+
+```powershell
+.\scripts\install-sfdataui.ps1                # or pass the binary path
+```
+
 ## Configuration builder (`--ui`)
 
 Start the builder from the project folder. It is served by a local daemon; opening
 the HTML file directly does not work.
 
 ```bash
-sfdata --ui                 # http://localhost:3111
+sfdata --ui                 # prints http://127.0.0.1:3111/#token=<access-token>
 sfdata --ui --port 4000     # or PORT=4000 sfdata --ui
 ```
 
 The daemon uses **the folder where the command was executed** as its working
 folder. During development, `npm run ui` builds first and then starts the daemon.
 `npm run` reports the repo root as the process directory, so the daemon falls
-back to `INIT_CWD` — the folder you invoked `npm run ui` from. Open the printed
-`http://localhost:<port>` URL. The page is same-origin with the daemon, so no
-CORS setup is needed. `--ui` does not require `--confFile`; only `--port` matters.
-`init` is the other mode that does not require `--confFile`. Any other invocation
-is a one-shot pipeline run.
+back to `INIT_CWD` — the folder you invoked `npm run ui` from. The page is
+same-origin with the daemon, so no CORS setup is needed. `--ui` does not require
+`--confFile`; only `--port` matters. `init` is the other mode that does not require
+`--confFile`. Any other invocation is a one-shot pipeline run.
+
+The daemon only accepts connections from this machine (`127.0.0.1`). Each start
+creates a new access token, and the printed URL includes it after `#token=`. Open
+that exact URL, and use it again to reopen the page while the daemon is running.
+Every request the page makes carries the token, so other programs and other web
+pages cannot use the daemon. A page opened without the token, or with the token
+of a previous start, shows a notice asking for the printed URL. If the port is
+already in use, the daemon prints an error and exits; choose another with
+`--port`.
 
 If the folder already contains `conf.yaml` (and optionally `scripts.js`), the
 builder loads them on open. Those files take precedence over any autosaved
@@ -746,17 +790,23 @@ npm install
 npm run build
 ```
 
-Build the standalone binaries, then install the one for this machine:
+Build the standalone binaries (`sf-data-*` for `sfdata` and `sf-data-ui-*` for
+`sfdataui`), then install the one for this machine:
 
 ```bash
 npm run build:executables
-./scripts/install-sfdata.sh
+./scripts/install-sfdata.sh      # sfdata
+./scripts/install-sfdataui.sh    # sfdataui
 ```
 
 ```powershell
 npm run build:executables
-.\scripts\install-sfdata.ps1
+.\scripts\install-sfdata.ps1      # sfdata
+.\scripts\install-sfdataui.ps1    # sfdataui
 ```
+
+`npm run pkg:sfdata` and `npm run pkg:sfdataui` package one executable from an
+existing build.
 
 To use the Node build instead of the binary:
 
@@ -765,3 +815,4 @@ npm link
 ```
 
 `npm run ui` builds the CLI and the configuration builder, then starts the builder.
+`npm run sfdataui` does the same through the `sfdataui` entry point.

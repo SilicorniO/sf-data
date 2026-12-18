@@ -89,9 +89,13 @@ keyed by field name — unlike a check's positional `data` arrays.
 
 1. Every `transform`/`check` action in `conf.yaml` has a matching key here (exact name).
 2. Every key is a function; transforms return `row`/`null`, checks return a boolean.
-3. Run with `-s`:
-   ```bash
-   node dist/Index.js -c conf.yaml -s scripts.js -i <inputFolder> -o output
-   ```
+3. Run — first check which executable is in use ([ai/AI_GUIDE.md](../../AI_GUIDE.md) §4.0):
+   - **`sfdata`**: run with `-s` (`node dist/Index.js` instead of `sfdata` inside the sf-data
+     repository):
+     ```bash
+     sfdata -c conf.yaml -s scripts.js -i <inputFolder> -o output
+     ```
+   - **`sfdataui`** (UI only): do not run anything, and do not start the UI or call its
+     endpoints. Ask the user to reload the sf-data page, review the pipeline, and click **Run**.
 
 A starter with one transform and one check is in [templates/scripts.js](templates/scripts.js).

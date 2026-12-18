@@ -3,9 +3,11 @@
 This file tells an AI everything needed to help a user build a complete `sf-data` execution:
 the YAML config, transform scripts, folder usage, CLI invocation, and all parameters.
 
-`sf-data` (bin `sfdata`) is a CLI that runs an **ordered pipeline** of actions between
-CSV/Excel inputs and Salesforce, driven by **one YAML config file**. Sheets flow between
-actions in memory; produced sheets are written as CSV to the output folder.
+`sf-data` runs an **ordered pipeline** of actions between CSV/Excel inputs and Salesforce,
+driven by **one YAML config file**. Sheets flow between actions in memory; produced sheets
+are written as CSV to the output folder. It ships as two executables: `sfdata` (full CLI,
+pipelines can be run from the shell) and `sfdataui` (browser UI only, pipelines are run by a
+human). **Before running anything, read §4.0** — it decides whether you may execute at all.
 
 > Source of truth: the Zod schema `src/schema/ExecConfSchema.ts` and the runnable
 > `examples/01..10/`. **Ignore `input/*.yaml`** — that is a deprecated, rejected format.
@@ -308,6 +310,50 @@ point `--outputFolder` at a separate `output/` dir.
 
 ## 4. Execution
 
+### 4.0 Which executable is in use — check this first
+
+Both executables are built from the same code and read the same `conf.yaml` and `scripts.js`.
+They differ in who may run a pipeline:
+
+| Executable | How pipelines run | What you (an AI) may do |
+|---|---|---|
+| `sfdata` | From the shell (§4.1, §5), or from the browser with `sfdata --ui` | Write `conf.yaml` / `scripts.js` and run the pipeline from the shell |
+| `sfdataui` | Only from the browser UI, by a human clicking **Run** | Write `conf.yaml` / `scripts.js`; **never run the pipeline** |
+
+Treat the project as **`sfdataui` (UI-only) mode** when the user says they use `sfdataui`, or when
+`sfdata --version` fails (command not found) and you are not inside the sf-data source repository
+(where `node dist/Index.js` exists). Otherwise you are in `sfdata` mode.
+
+In **`sfdataui` mode**:
+
+- Only create or edit `conf.yaml` and `scripts.js` (and input files the user explicitly asks for)
+  in the project folder. The UI always runs with `input/` as the input folder, `output/` as the
+  output folder, and `scripts.js` as the script file, so sheet names come from the files in
+  `input/`. Validate the files by re-checking §1–§3 and the checklist at the end; you cannot
+  execute them.
+- Then hand over to the human: ask them to **reload the sf-data page** in the browser (the page
+  loads `conf.yaml` / `scripts.js` from the folder when it opens; without a reload, saving or
+  running from the page overwrites your edits with its previous state), review it, and click
+  **Run**. If the UI is not running, ask them to start it with `sfdataui` from the project folder.
+- Never start `sfdataui` yourself, never call its local HTTP endpoints (for example with `curl`
+  to `127.0.0.1:3111`), never look for or reuse its access token, and never run the pipeline any
+  other way (`node`, `npx ts-node`, another copy of sf-data). Running is reserved for the human,
+  who reviews each run and confirms writes to production orgs.
+- Reading results is fine: the human can paste the run log, and you may read the CSV files in
+  `output/` (including `*-errors` files) to diagnose and fix the configuration.
+
+`sfdataui` itself only accepts `[folder]`, `--port`, `--no-open`, `--version`, `--help`, and
+`init [folder]`; it has no pipeline options.
+
+### 4.1 Running with `sfdata` (CLI)
+
+```bash
+# Installed executable, from a project folder created by `sfdata init`
+sfdata -c conf.yaml -s scripts.js -i input -o output
+```
+
+Inside the sf-data source repository:
+
 ```bash
 npm install && npm run build
 
@@ -327,13 +373,13 @@ Phases: load+validate YAML → prepare output folder → index inputs → field 
 run selected actions in order (streaming output) → flush remaining sheets. Exit code 1 on
 failure; accepted row-errors still exit 0.
 
-There is also an **offline YAML generator UI**: `npm run build:web` →
+There is also a **browser builder UI**: `npm run build:web` →
 `dist-web/execconf_generator.html` (forms + validation). Opened as a `file://`
 document it only authors config and does not execute anything; served by the
-`sfdata --ui` daemon it can also run the pipeline from a browser. **The `--ui`
-daemon is a human convenience — as an AI you do not need it.** Write `conf.yaml`
-and the transform script directly to disk and run the CLI with `node dist/Index.js`
-(or `npx ts-node src/Index.ts`) as in §4/§5; that is the supported path for you.
+`sfdata --ui` or `sfdataui` daemon it can also run the pipeline from a browser. **The
+UI is a human tool — as an AI, never start it or call its endpoints.** Write `conf.yaml`
+and the transform script directly to disk; then, in `sfdata` mode, run the CLI as in
+§4.1/§5, and in `sfdataui` mode hand over to the human as in §4.0.
 Each transform action edits its function in an in-browser editor; **Download** writes
 both `conf.yaml` and the shared script file, and **importing** them together (select the
 `.yaml` and the shared `.js` at once) preloads every transform's code automatically,
@@ -412,7 +458,12 @@ actions:
 node dist/Index.js -c myjob/conf.yaml -s myjob/scripts.js -v myjob/contacts.csv -o output
 ```
 
+In `sfdataui` mode, stop after writing the files and hand over to the human (§4.0).
+
 ## Checklist for a complete execution
+
+In `sfdataui` mode, check the items about the files and skip the ones about command-line flags:
+the UI passes `--scriptFile`, `--inputFolder input` and `--outputFolder output` itself.
 
 - [ ] `--confFile` points to a valid YAML with `actions`.
 - [ ] Every `inputSheet` is either an input file's sheet or a prior action's `outputSheet`.

@@ -188,11 +188,16 @@ actions being executed are dropped before the run.
    shared script (`--scriptFile`), keyed by the exact action `name`. If any `miller`
    action exists, confirm `mlr` is on `PATH` and each `command` has no `mlr`, `--csv`,
    or raw file paths, and any `{{sheetName}}` placeholder names a declared input.
-3. Validate & run (see [ai/AI_GUIDE.md](../../AI_GUIDE.md) §4):
-   ```bash
-   node dist/Index.js -c conf.yaml -s scripts.js -i <inputFolder> -o output
-   ```
-   `-s` is required only when a transform or check action exists. Use `--fromTask` /
-   `--toTask` to run a sub-range.
+3. Validate & run — first check which executable is in use
+   ([ai/AI_GUIDE.md](../../AI_GUIDE.md) §4.0):
+   - **`sfdata`**: run it from the shell (`node dist/Index.js` instead of `sfdata` inside the
+     sf-data repository):
+     ```bash
+     sfdata -c conf.yaml -s scripts.js -i <inputFolder> -o output
+     ```
+     `-s` is required only when a transform or check action exists. Use `--fromTask` /
+     `--toTask` to run a sub-range.
+   - **`sfdataui`** (UI only): do not run anything, and do not start the UI or call its
+     endpoints. Ask the user to reload the sf-data page, review the pipeline, and click **Run**.
 
 A ready-to-edit skeleton is in [templates/conf.yaml](templates/conf.yaml).

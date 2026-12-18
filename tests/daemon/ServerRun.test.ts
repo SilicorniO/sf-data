@@ -12,6 +12,7 @@ import { startUiServer } from '../../src/daemon/Server';
 
 const EXAMPLE = path.resolve(__dirname, '../../examples/06-transform-only');
 const DIST_CLI = path.resolve(__dirname, '../../dist/Index.js');
+const SESSION_TOKEN = 'test-session-token';
 
 let server: http.Server;
 let workFolder: string;
@@ -26,7 +27,7 @@ beforeAll(async () => {
   // The daemon reads inputs from the "input" subfolder (--inputFolder ./input).
   fs.mkdirSync(path.join(workFolder, 'input'), { recursive: true });
   fs.copyFileSync(path.join(EXAMPLE, 'employees.csv'), path.join(workFolder, 'input', 'employees.csv'));
-  server = startUiServer({ port: 0, cwd: workFolder });
+  server = startUiServer({ port: 0, cwd: workFolder, token: SESSION_TOKEN });
   await new Promise<void>(resolve => server.once('listening', () => resolve()));
   port = (server.address() as any).port;
 });
@@ -41,7 +42,17 @@ function postRun(body: unknown): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
     const request = http.request(
-      { host: 'localhost', port, path: '/run', method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } },
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/run',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'X-SFData-Token': SESSION_TOKEN,
+        },
+      },
       response => {
         let text = '';
         response.on('data', chunk => { text += chunk; });
@@ -58,7 +69,7 @@ function postRun(body: unknown): Promise<{ status: number; text: string }> {
 function postJson(routePath: string): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
     const request = http.request(
-      { host: 'localhost', port, path: routePath, method: 'POST' },
+      { host: '127.0.0.1', port, path: routePath, method: 'POST', headers: { 'X-SFData-Token': SESSION_TOKEN } },
       response => {
         let text = '';
         response.on('data', chunk => { text += chunk; });
@@ -169,7 +180,7 @@ suite('UI daemon run endpoint', () => {
 
   it('serves the daemon status', async () => {
     const status: any = await new Promise((resolve, reject) => {
-      http.get({ host: 'localhost', port, path: '/status' }, response => {
+      http.get({ host: '127.0.0.1', port, path: '/status', headers: { 'X-SFData-Token': SESSION_TOKEN } }, response => {
         let text = '';
         response.on('data', chunk => { text += chunk; });
         response.on('end', () => resolve(JSON.parse(text)));

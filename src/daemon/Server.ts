@@ -1,13 +1,20 @@
 // src/daemon/Server.ts
 //
-// Local UI daemon started with `sfdata --ui`. It serves the offline YAML generator
-// and lets the browser run the pipeline in the daemon's working folder: it writes
+// Local UI daemon started with `sfdata --ui` or `sfdataui`. It serves the offline YAML
+// generator and lets the browser run the pipeline in the daemon's working folder: it writes
 // conf.yaml (and scripts.js when a transform exists), spawns the pipeline CLI, and
 // streams its stdout/stderr back live. Because the daemon serves the page, the page
 // is same-origin with these endpoints — no CORS handling required.
+//
+// It listens on the loopback interface only, and every endpoint except the page itself
+// requires the per-launch access token. The token travels in the URL fragment of the
+// printed/opened page URL and the page sends it back in a custom header, which also makes
+// cross-site requests from other pages in the browser fail their CORS preflight.
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
+import { AddressInfo } from 'net';
+import { randomBytes, timingSafeEqual } from 'crypto';
 import { spawn, ChildProcess } from 'child_process';
 import * as dotenv from 'dotenv';
 import * as yaml from 'js-yaml';
@@ -20,6 +27,8 @@ import { SalesforceAuthenticator } from '../salesforce/SalesforceAuthenticator';
 import { detectOrgEnvironment, OrgEnvironment } from '../salesforce/OrgEnvironment';
 
 const DEFAULT_PORT = 3111;
+const HOST = '127.0.0.1';
+const TOKEN_HEADER = 'x-sfdata-token';
 const CONF_FILE = 'conf.yaml';
 const SCRIPT_FILE = 'scripts.js';
 const INPUT_FOLDER = './input';
@@ -38,6 +47,10 @@ export interface StartUiServerOptions {
   cwd?: string;
   /** Overrides how the target org is classified (tests inject a stub). */
   detectOrg?: OrgDetector;
+  /** Access token required by every endpoint except the page; random per launch by default. */
+  token?: string;
+  /** Called with the full page URL, including the access token, once the daemon is listening. */
+  onReady?: (url: string) => void;
 }
 
 export interface RunRequest {
@@ -141,21 +154,40 @@ function resolveCliInvocation(): { command: string; baseArgs: string[] } {
   return { command: process.execPath, baseArgs: ['-r', 'ts-node/register', tsIndex] };
 }
 
+/** Checks the request's access token header against the daemon's token in constant time. */
+export function hasValidToken(request: http.IncomingMessage, token: string): boolean {
+  const provided = request.headers[TOKEN_HEADER];
+  if (typeof provided !== 'string') {
+    return false;
+  }
+  const providedBytes = Buffer.from(provided, 'utf8');
+  const expectedBytes = Buffer.from(token, 'utf8');
+  return providedBytes.length === expectedBytes.length && timingSafeEqual(providedBytes, expectedBytes);
+}
+
 export function startUiServer(options: StartUiServerOptions = {}): http.Server {
   const port = options.port ?? DEFAULT_PORT;
   const cwd = options.cwd ?? process.cwd();
   const detectOrg = options.detectOrg ?? detectTargetOrg;
+  const token = options.token ?? randomBytes(24).toString('base64url');
   let running = false;
   // The child process of the in-progress run, so POST /stop can terminate it.
   // Set when a run starts and cleared when it settles; at most one run at a time.
   let currentChild: ChildProcess | null = null;
 
   const server = http.createServer((request, response) => {
-    const url = new URL(request.url || '/', `http://localhost:${port}`);
+    const url = new URL(request.url || '/', `http://${HOST}:${port}`);
     const route = url.pathname;
 
     if (request.method === 'GET' && (route === '/' || route === '/index.html')) {
       serveGenerator(response);
+      return;
+    }
+    if (!hasValidToken(request, token)) {
+      sendJson(response, 401, {
+        error: 'Missing or invalid access token. Open the URL printed in the terminal where the UI was started.',
+        needsSessionToken: true,
+      });
       return;
     }
     if (request.method === 'GET' && route === '/status') {
@@ -212,10 +244,22 @@ export function startUiServer(options: StartUiServerOptions = {}): http.Server {
     response.end('Not found');
   });
 
-  server.listen(port, () => {
-    console.log(`sf-data UI daemon running at http://localhost:${port}`);
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`Port ${port} is already in use. Start the UI on another port with --port <number>.`);
+    } else {
+      console.error(`The UI daemon could not start: ${error.message}`);
+    }
+    process.exitCode = 1;
+  });
+
+  server.listen(port, HOST, () => {
+    const pageUrl = `http://${HOST}:${(server.address() as AddressInfo).port}/#token=${token}`;
+    console.log(`sf-data UI daemon running at ${pageUrl}`);
     console.log(`Working folder: ${cwd}`);
     console.log('Open the URL above in your browser, then use Run to execute the pipeline here.');
+    console.log('The URL includes this session\'s access token; use it to reopen the page while the daemon runs.');
+    options.onReady?.(pageUrl);
   });
   return server;
 }

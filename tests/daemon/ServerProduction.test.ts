@@ -10,6 +10,7 @@ import { OrgEnvironment } from '../../src/salesforce/OrgEnvironment';
 // without contacting Salesforce. Every request here is rejected or answered before the
 // CLI would be spawned, so no build is required.
 
+const SESSION_TOKEN = 'test-session-token';
 const DOMAIN = 'acme.my.salesforce.com';
 const AUTH = { source: 'paste', instanceUrl: `https://${DOMAIN}`, accessToken: 'secret-token' };
 const WRITE_YAML = [
@@ -35,6 +36,7 @@ beforeAll(async () => {
   server = startUiServer({
     port: 0,
     cwd: workFolder,
+    token: SESSION_TOKEN,
     detectOrg: async env => {
       detections.push(env);
       return org;
@@ -58,7 +60,17 @@ function post(routePath: string, body: unknown): Promise<{ status: number; json:
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
     const request = http.request(
-      { host: 'localhost', port, path: routePath, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } },
+      {
+        host: '127.0.0.1',
+        port,
+        path: routePath,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'X-SFData-Token': SESSION_TOKEN,
+        },
+      },
       response => {
         let text = '';
         response.on('data', chunk => { text += chunk; });
@@ -152,6 +164,7 @@ describe('production write confirmation', () => {
     const failing = startUiServer({
       port: 0,
       cwd: workFolder,
+      token: SESSION_TOKEN,
       detectOrg: async () => { throw new Error('INVALID_SESSION_ID'); },
     });
     await new Promise<void>(resolve => failing.once('listening', () => resolve()));

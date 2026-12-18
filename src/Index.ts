@@ -26,8 +26,7 @@ import {
 import { DataSheetProcessor } from './processor/DataSheetProcessor';
 import { OutputCleaner } from './processor/OutputCleaner';
 import { SheetRegistry } from './processor/SheetRegistry';
-import { startUiServer } from './daemon/Server';
-import { initializeProject } from './init/ProjectInitializer';
+import { parsePort, readAppVersion, resolveProjectFolder, runInitMode, runUiMode } from './cli/CliModes';
 
 const CSV_FILE_SUFFIX = '.csv';
 const EXCEL_FILE_SUFFIXES = ['.xlsx', '.xls', '.xlsm', '.xlsb'];
@@ -92,16 +91,6 @@ function resolveInputFiles(options: {
 }
 
 /**
- * Reads the app version from package.json one directory above the compiled entry.
- * That is the repo root for both src/ (ts-node) and dist/ (tsc and pkg).
- */
-function readAppVersion(): string {
-  const packagePath = path.join(__dirname, '..', 'package.json');
-  const parsed = JSON.parse(fs.readFileSync(packagePath, 'utf8')) as { version?: string };
-  return parsed.version ?? '0.0.0';
-}
-
-/**
  * `-v` is already `--csvFiles`, so version is only `-V` / `--version`.
  */
 function isVersionRequest(argv: string[]): boolean {
@@ -113,57 +102,22 @@ function isVersionRequest(argv: string[]): boolean {
  * `--port` are meaningful here; pipeline flags are ignored because the browser
  * supplies the configuration, inputs, and auth per run.
  */
-function runUiMode(): void {
+function startUiFromArgs(): void {
   const program = new Command()
     .version(readAppVersion(), '-V, --version')
     .option('--ui', 'Start the browser UI daemon instead of running a pipeline')
     .option('-p, --port <number>', 'Port for the UI daemon (default 3111)')
     .allowUnknownOption(true)
     .parse(process.argv);
-  const options = program.opts();
-  const port = options.port !== undefined
-    ? Number(options.port)
-    : process.env.PORT !== undefined
-      ? Number(process.env.PORT)
-      : undefined;
-  if (port !== undefined && (!Number.isInteger(port) || port <= 0)) {
-    console.error(`Invalid --port value: ${options.port ?? process.env.PORT}`);
+  let port: number | undefined;
+  try {
+    port = parsePort(program.opts().port);
+  } catch (error: any) {
+    console.error(error.message);
     process.exitCode = 1;
     return;
   }
-  // Use the folder the command was executed in. `npm run` rewrites process.cwd()
-  // to the package root but preserves the real invocation directory in INIT_CWD,
-  // so prefer that when present (harmless for a direct `sfdata --ui`).
-  const cwd = process.env.INIT_CWD || process.cwd();
-  startUiServer({ port, cwd });
-}
-
-/**
- * Scaffolds a base sf-data project (input/output folders, conf.yaml, scripts.js, AI_GUIDE.md,
- * and the skills/ folder) in the folder the command was run from. Like `runUiMode`, this is a
- * distinct mode that does not require --confFile.
- */
-function runInitMode(): void {
-  // Same rationale as runUiMode: `npm run` rewrites process.cwd() to the package root but
-  // preserves the real invocation directory in INIT_CWD, so prefer that when present.
-  const cwd = process.env.INIT_CWD || process.cwd();
-  console.log('SF Data project initializer');
-  console.log(`Creating base project in: ${cwd}`);
-  try {
-    const result = initializeProject(cwd);
-    for (const item of result.created) {
-      console.log(`  + created ${item}`);
-    }
-    for (const item of result.skipped) {
-      console.log(`  = skipped ${item} (already exists)`);
-    }
-    console.log(
-      `Done: ${result.created.length} item(s) created, ${result.skipped.length} left untouched.`
-    );
-  } catch (error: any) {
-    console.error(`FAILED to initialize project: ${error.message}`);
-    process.exitCode = 1;
-  }
+  runUiMode({ port, cwd: resolveProjectFolder(), openBrowser: false });
 }
 
 async function main(): Promise<void> {
@@ -175,14 +129,14 @@ async function main(): Promise<void> {
   dotenv.config();
   // `--ui` switches to daemon mode, where --confFile is not required.
   if (process.argv.includes('--ui')) {
-    runUiMode();
+    startUiFromArgs();
     return;
   }
   // `init` scaffolds a base project; like --ui it must be handled before the required
   // --confFile option is defined. Match the positional argument exactly so a confFile path
   // containing "init" is not mistaken for the subcommand.
   if (process.argv[2] === 'init') {
-    runInitMode();
+    runInitMode(resolveProjectFolder());
     return;
   }
   const program = new Command()

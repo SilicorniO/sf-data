@@ -68,6 +68,7 @@ class SfGeneratorApp extends HTMLElement {
     if (!daemonPossible()) return this.renderDaemonNotice();
     const status = await checkDaemon();
     if (!status) return this.renderDaemonNotice();
+    if (status.sessionTokenMissing) return this.renderSessionTokenNotice();
     this.daemon = status;
     // Disk wins: when the daemon's folder already has a conf.yaml, load it (and its
     // scripts.js) through the normal import path, replacing the autosaved draft.
@@ -112,8 +113,22 @@ class SfGeneratorApp extends HTMLElement {
         <div class="brand-mark">SF</div>
         <h1>sf-data</h1>
         <p>Start the local UI daemon to use the builder.</p>
+        <pre><code>sfdataui</code></pre>
+        <p>or, with the full CLI:</p>
         <pre><code>sfdata --ui</code></pre>
         <p class="hint">Then open the page it serves. Opening this file directly won't work.</p>
+      </div>`;
+  }
+
+  // The daemon is running but this page was opened without its per-launch access token
+  // (for example by typing the address by hand, or after the daemon was restarted).
+  renderSessionTokenNotice() {
+    this.innerHTML = `
+      <div class="daemon-required">
+        <div class="brand-mark">SF</div>
+        <h1>sf-data</h1>
+        <p>This page needs the access token of the running UI daemon.</p>
+        <p class="hint">Open the full URL printed in the terminal where you started <code>sfdataui</code> or <code>sfdata --ui</code>. It ends with <code>#token=…</code>. If you restarted the daemon, use the new URL.</p>
       </div>`;
   }
 
