@@ -106,6 +106,16 @@ Any other option, such as `-c` or `--ui`, is rejected. The terminal shows the
 builder URL with its access token, so you can reopen the page if you close the
 browser. Stop the builder with Ctrl+C.
 
+In the VS Code integrated terminal, `sfdataui` does not open your default browser.
+Instead, Cmd+click (Ctrl+click on Windows/Linux) the printed URL to open the builder
+in a VS Code tab. VS Code does that only for localhost links and only when this
+setting is enabled in your user or workspace settings; without it, the click opens
+your default browser:
+
+```json
+{ "workbench.browser.openLocalhostLinks": true }
+```
+
 Build it with `npm run build:executables` (it produces `sf-data-ui-macos-arm64`,
 `sf-data-ui-linux-x64`, and `sf-data-ui-win-x64.exe` in `dist-exec/`, next to the
 `sfdata` binaries), then install it with its own script:

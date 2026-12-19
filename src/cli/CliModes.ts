@@ -59,6 +59,50 @@ export function openInBrowser(url: string): void {
   }
 }
 
+/** True in the integrated terminal of VS Code (and VS Code forks such as Cursor). */
+export function isVsCodeTerminal(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.TERM_PROGRAM === 'vscode';
+}
+
+/** Bold cyan on an interactive terminal; plain text when piped, logged, or with NO_COLOR. */
+function highlight(text: string): string {
+  return process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[1;36m${text}\x1b[0m` : text;
+}
+
+export interface StartupBannerOptions {
+  url: string;
+  cwd: string;
+  /** Adds the line explaining how to open the URL in a VS Code tab. */
+  vsCodeHint: boolean;
+}
+
+/**
+ * Prints the daemon's startup block. The URL stands alone on its own line, away from the
+ * project folder, because terminals make both clickable.
+ */
+export function printStartupBanner(options: StartupBannerOptions): void {
+  const modifier = process.platform === 'darwin' ? 'Cmd' : 'Ctrl';
+  const lines = [
+    '',
+    `  sf-data UI ${readAppVersion()} is running`,
+    '',
+    '  Open this URL in your browser:',
+    '',
+    `    ${highlight(options.url)}`,
+    '',
+    `  Project folder: ${options.cwd}`,
+    '',
+  ];
+  if (options.vsCodeHint) {
+    lines.push(
+      `  VS Code: ${modifier}+click the URL to open it in a tab `
+      + '(needs "workbench.browser.openLocalhostLinks": true).'
+    );
+  }
+  lines.push('  The URL contains a private access token; use it to reopen the page. Press Ctrl+C to stop.', '');
+  console.log(lines.join('\n'));
+}
+
 export interface UiModeOptions {
   port?: number;
   cwd: string;
@@ -79,7 +123,13 @@ export function runUiMode(options: UiModeOptions): void {
   startUiServer({
     port: options.port,
     cwd: options.cwd,
-    onReady: options.openBrowser ? openInBrowser : undefined,
+    // A terminal program cannot open a VS Code tab, but VS Code opens a clicked localhost link
+    // in its own browser tab, so in its terminal the banner asks for a click instead.
+    onReady: url => {
+      const inVsCode = options.openBrowser && isVsCodeTerminal();
+      printStartupBanner({ url, cwd: options.cwd, vsCodeHint: inVsCode });
+      if (options.openBrowser && !inVsCode) openInBrowser(url);
+    },
   });
 }
 

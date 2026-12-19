@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parsePort, readAppVersion, resolveProjectFolder } from '../../src/cli/CliModes';
+import { isVsCodeTerminal, parsePort, printStartupBanner, readAppVersion, resolveProjectFolder } from '../../src/cli/CliModes';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -29,5 +29,34 @@ describe('CLI mode helpers', () => {
     expect(resolveProjectFolder()).toBe('/work/here');
     expect(resolveProjectFolder('project')).toBe(path.resolve('/work/here', 'project'));
     expect(resolveProjectFolder('/elsewhere/project')).toBe(path.resolve('/elsewhere/project'));
+  });
+
+  it('detects the VS Code integrated terminal', () => {
+    expect(isVsCodeTerminal({ TERM_PROGRAM: 'vscode' })).toBe(true);
+    expect(isVsCodeTerminal({ TERM_PROGRAM: 'Apple_Terminal' })).toBe(false);
+    expect(isVsCodeTerminal({})).toBe(false);
+  });
+
+  it('prints the URL on its own line, apart from the project folder', () => {
+    const url = 'http://127.0.0.1:3111/#token=abc';
+    const banner = (vsCodeHint: boolean): string[] => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      printStartupBanner({ url, cwd: '/work/project', vsCodeHint });
+      const lines = String(log.mock.calls[0][0]).replace(/\x1b\[[0-9;]*m/g, '').split('\n');
+      log.mockRestore();
+      return lines;
+    };
+
+    const lines = banner(false);
+    const urlIndex = lines.findIndex(line => line.includes(url));
+    const folderIndex = lines.findIndex(line => line.includes('/work/project'));
+    expect(lines[urlIndex].trim()).toBe(url);
+    expect(lines[urlIndex - 1].trim()).toBe('');
+    expect(lines[urlIndex + 1].trim()).toBe('');
+    expect(folderIndex).toBeGreaterThan(urlIndex + 1);
+    expect(lines[folderIndex].trim()).toBe('Project folder: /work/project');
+    expect(lines.some(line => line.includes('VS Code:'))).toBe(false);
+
+    expect(banner(true).some(line => line.includes('VS Code:') && line.includes('workbench.browser.openLocalhostLinks'))).toBe(true);
   });
 });

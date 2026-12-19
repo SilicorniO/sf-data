@@ -49,7 +49,10 @@ export interface StartUiServerOptions {
   detectOrg?: OrgDetector;
   /** Access token required by every endpoint except the page; random per launch by default. */
   token?: string;
-  /** Called with the full page URL, including the access token, once the daemon is listening. */
+  /**
+   * Called with the full page URL, including the access token, once the daemon is listening.
+   * The daemon prints nothing at startup; the caller shows the URL.
+   */
   onReady?: (url: string) => void;
 }
 
@@ -254,12 +257,7 @@ export function startUiServer(options: StartUiServerOptions = {}): http.Server {
   });
 
   server.listen(port, HOST, () => {
-    const pageUrl = `http://${HOST}:${(server.address() as AddressInfo).port}/#token=${token}`;
-    console.log(`sf-data UI daemon running at ${pageUrl}`);
-    console.log(`Working folder: ${cwd}`);
-    console.log('Open the URL above in your browser, then use Run to execute the pipeline here.');
-    console.log('The URL includes this session\'s access token; use it to reopen the page while the daemon runs.');
-    options.onReady?.(pageUrl);
+    options.onReady?.(`http://${HOST}:${(server.address() as AddressInfo).port}/#token=${token}`);
   });
   return server;
 }
