@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-ignore -- plain ES module from the browser UI, no type declarations
-import { isSalesforceActionType, rangeRequiresSalesforce } from '../../web/src/actions.js';
+import { isProductionWrite, isSalesforceActionType, rangeRequiresSalesforce, runConfirmMessage } from '../../web/src/actions.js';
 
 const ACTIONS = [
   { name: 'Fetch', type: 'get' },
@@ -37,5 +37,40 @@ describe('rangeRequiresSalesforce', () => {
   it('considers every action when the range cannot be resolved', () => {
     expect(rangeRequiresSalesforce(ACTIONS, 'Missing', 'Join')).toBe(true);
     expect(rangeRequiresSalesforce(ACTIONS, 'Join', 'Shape')).toBe(true);
+  });
+});
+
+describe('runConfirmMessage', () => {
+  const GENERIC = 'Run 4 action(s) against x?';
+  const PRODUCTION = {
+    domain: 'acme.my.salesforce.com',
+    isProduction: true,
+    verified: true,
+    writeOperations: [
+      { index: 2, name: 'Load accounts', type: 'insert', object: 'Account' },
+      { index: 5, name: 'Purge contacts', type: 'delete', object: 'Contact' },
+    ],
+  };
+
+  it('replaces the generic confirm with the production one for production writes', () => {
+    const message = runConfirmMessage(PRODUCTION, GENERIC);
+    expect(message).toBe(
+      'Production org: acme.my.salesforce.com\n\nThese operations will modify data:\n'
+      + '  2. insert Account (Load accounts)\n  5. delete Contact (Purge contacts)'
+    );
+    expect(message).not.toContain('conf.yaml');
+    expect(isProductionWrite(PRODUCTION)).toBe(true);
+  });
+
+  it('says when the org type could not be confirmed', () => {
+    expect(runConfirmMessage({ ...PRODUCTION, verified: false }, GENERIC))
+      .toContain('could not be confirmed, so it is treated as production');
+  });
+
+  it('keeps the generic confirm for sandboxes and runs without writes', () => {
+    expect(runConfirmMessage({ ...PRODUCTION, isProduction: false }, GENERIC)).toBe(GENERIC);
+    expect(runConfirmMessage({ ...PRODUCTION, writeOperations: [] }, GENERIC)).toBe(GENERIC);
+    expect(runConfirmMessage({ writeOperations: [], isProduction: null, domain: null }, GENERIC)).toBe(GENERIC);
+    expect(isProductionWrite({ ...PRODUCTION, isProduction: false })).toBe(false);
   });
 });

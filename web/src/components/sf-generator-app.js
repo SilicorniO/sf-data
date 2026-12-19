@@ -1,9 +1,10 @@
 import * as Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import { ACTION_TYPES, actionDescription, createAction, rangeRequiresSalesforce, sheetCatalog } from '../actions.js';
+import { ACTION_TYPES, actionDescription, createAction, isProductionWrite, rangeRequiresSalesforce, runConfirmMessage, sheetCatalog } from '../actions.js';
 import { notify, persistDraft, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
 import { analyzeSharedScript, buildSharedScript, generateYaml, parseSharedScript, parseYaml } from '../yaml.js';
 import { esc, toast } from '../utils.js';
+import { confirmDialog } from '../confirm-dialog.js';
 import { checkDaemon, clearLegacySession, daemonPossible, fetchAuth, fetchConfig, fetchInputs, preflightRun, saveConfig, runPipeline, stopPipeline } from '../execute.js';
 import './sf-action-modal.js';
 import './sf-diagram-panel.js';
@@ -13,17 +14,6 @@ import './sf-diagram-panel.js';
 function actionUsesScript(action) {
   return action.type === 'transform' || action.type === 'check';
 }
-
-// Confirmation shown before data-modifying operations run against a production org:
-// only the target domain and the operations, so the user can check they are right.
-function productionConfirmMessage({ domain, verified, writeOperations }) {
-  const operations = writeOperations
-    .map(op => `  ${op.index}. ${op.type} ${op.object} (${op.name})`)
-    .join('\n');
-  const unverified = verified ? '' : '\nThe org type could not be confirmed, so it is treated as production.\n';
-  return `Production org: ${domain}\n${unverified}\nThese operations will modify data:\n${operations}`;
-}
-
 class SfGeneratorApp extends HTMLElement {
   constructor() {
     super();
@@ -470,7 +460,7 @@ class SfGeneratorApp extends HTMLElement {
     const orgPicker = `
       <label class="field">
         <span>Salesforce org</span>
-        <select data-run-org ${run.source === 'sf' ? '' : 'disabled'}>
+        <select data-run-org>
           ${orgs.map(org => {
             const key = org.alias || org.username;
             const label = org.alias ? `${org.alias} — ${org.username}` : org.username;
@@ -510,7 +500,7 @@ class SfGeneratorApp extends HTMLElement {
             ${sourceOption('paste', 'Paste a token')}
           </div>
         </div>
-        ${orgs.length ? orgPicker : ''}
+        ${run.source === 'sf' && orgs.length ? orgPicker : ''}
         ${pasteFields}` : `
         <div class="run-field-group">
           <span class="run-label">Authentication</span>
@@ -792,15 +782,9 @@ class SfGeneratorApp extends HTMLElement {
     const rangeText = this.run.fromTask || this.run.toTask
       ? ` (range: ${this.run.fromTask || 'first'} → ${this.run.toTask || 'last'})`
       : '';
-    if (!confirm(`Run ${state.actions.length} action(s)${rangeText} ${target}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`)) {
-      return;
-    }
-
-    let confirmedProductionDomain;
-    if (preflight.isProduction && preflight.writeOperations.length) {
-      if (!confirm(productionConfirmMessage(preflight))) return;
-      confirmedProductionDomain = preflight.domain;
-    }
+    const genericMessage = `Run ${state.actions.length} action(s)${rangeText} ${target}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`;
+    if (!await confirmDialog(runConfirmMessage(preflight, genericMessage))) return;
+    const confirmedProductionDomain = isProductionWrite(preflight) ? preflight.domain : undefined;
 
     this.run.running = true;
     this.run.stopping = false;

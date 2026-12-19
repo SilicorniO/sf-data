@@ -140,6 +140,27 @@ export function rangeRequiresSalesforce(actions, fromTask, toTask) {
   return actions.slice(start, end + 1).some(action => isSalesforceActionType(action.type));
 }
 
+// Confirmation shown before data-modifying operations run against a production org:
+// only the target domain and the operations, so the user can check they are right.
+export function productionConfirmMessage({ domain, verified, writeOperations }) {
+  const operations = writeOperations
+    .map(op => `  ${op.index}. ${op.type} ${op.object} (${op.name})`)
+    .join('\n');
+  const unverified = verified ? '' : '\nThe org type could not be confirmed, so it is treated as production.\n';
+  return `Production org: ${domain}\n${unverified}\nThese operations will modify data:\n${operations}`;
+}
+
+// The single confirm() shown before a run. Data-modifying operations on a production org
+// get the production message instead of the generic one, never after it: a second dialog
+// opening the instant the first closes is accepted by the same double-click or Enter.
+export function runConfirmMessage(preflight, genericMessage) {
+  return isProductionWrite(preflight) ? productionConfirmMessage(preflight) : genericMessage;
+}
+
+export function isProductionWrite(preflight) {
+  return Boolean(preflight.isProduction && preflight.writeOperations?.length);
+}
+
 export function actionDescription(action) {
   if (action.type === 'get') return `Salesforce → ${action.outputSheet || 'output sheet'}`;
   if (action.type === 'transform') {
