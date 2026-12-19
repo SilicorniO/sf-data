@@ -436,14 +436,15 @@ rows; if compound fields are rejected, it falls back to synchronous GET.
 actions being executed produce: each selected action's output-sheet CSV and
 error-sheet CSV, and the SQLite table of each selected `table` action. Defaults
 to `false`
-- `deleteErrorFilesBeforeExecution`: delete existing `*-errors.csv` files and
-configured custom error-sheet CSVs; defaults to `false`
+- `deleteErrorFilesBeforeExecution`: before loading inputs, delete the error-sheet
+CSV of each selected action; defaults to `false`
 
-The cleanup follows the execution range (`--fromTask` / `--toTask`). A run from the
-first action to the last removes the outputs of every action. A partial run keeps the
-outputs and tables of the actions outside the range, so later actions can still read
-them. Other files in the output folder are never deleted. The cleanup refuses to
-delete a file that is one of the selected YAML/CSV/Excel inputs.
+Both options follow the execution range (`--fromTask` / `--toTask`). A run from the
+first action to the last covers every action. A partial run keeps the outputs, error
+CSVs and tables of the actions outside the range, so later actions can still read
+them. Other files in the output folder are never deleted, including error CSVs of
+renamed or removed actions. The cleanup refuses to delete a file that is one of the
+selected YAML/CSV/Excel inputs.
 
 ### Sheet mappings
 

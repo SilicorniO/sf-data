@@ -27,7 +27,7 @@ appConfiguration:
   bulkApiMaxWaitSec: null                 # bulk job timeout (runtime default 300)
   bulkApiPollIntervalSec: null            # bulk poll interval (runtime default 5)
   cleanOutputFolderBeforeExecution: false # delete the output/error CSVs and tables of the actions being run
-  deleteErrorFilesBeforeExecution: false  # delete every *-errors.csv before running
+  deleteErrorFilesBeforeExecution: false  # delete the error CSVs of the actions being run
 ```
 
 How to choose `processingType` is explained in [salesforce-actions.md](salesforce-actions.md).

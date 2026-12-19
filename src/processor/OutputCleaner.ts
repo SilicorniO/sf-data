@@ -8,51 +8,44 @@ export interface OutputCleanupResult {
 
 export class OutputCleaner {
   /**
-   * Deletes the `<sheet>.csv` files of the given sheets (the outputs of the actions about
-   * to run) and, when `deleteErrors` is set, every previous error CSV. Only top-level files
-   * are touched; anything else in the output folder is preserved.
+   * Deletes the `<sheet>.csv` files of the given output and error sheets (those of the
+   * actions about to run). Only top-level files are touched; anything else in the output
+   * folder is preserved.
    */
   static clean(
     outputFolder: string,
-    sheetNames: string[],
-    deleteErrors: boolean,
-    errorSheetNames: string[],
+    outputSheets: string[],
+    errorSheets: string[],
     protectedFiles: string[] = []
   ): OutputCleanupResult {
     const result: OutputCleanupResult = { deletedOutputFiles: 0, deletedErrorFiles: 0 };
     const resolved = path.resolve(outputFolder);
-    if ((sheetNames.length === 0 && !deleteErrors) || !fs.existsSync(resolved)) {
+    if ((outputSheets.length === 0 && errorSheets.length === 0) || !fs.existsSync(resolved)) {
       return result;
     }
 
-    const outputFiles = new Set(sheetNames.map(name => `${name}.csv`.toLocaleLowerCase()));
-    const configuredErrorFiles = new Set(
-      errorSheetNames.map(name => `${name}.csv`.toLocaleLowerCase())
-    );
     const files = fs.readdirSync(resolved, { withFileTypes: true })
       .filter(entry => entry.isFile())
       .map(entry => entry.name);
+    const outputTargets = this.matchingFiles(files, outputSheets);
+    const errorTargets = this.matchingFiles(files, errorSheets)
+      .filter(name => !outputTargets.includes(name));
+    this.assertNotProtected(resolved, [...outputTargets, ...errorTargets], protectedFiles);
 
-    const outputTargets = files.filter(name => outputFiles.has(name.toLocaleLowerCase()));
-    this.assertNotProtected(resolved, outputTargets, protectedFiles);
     for (const name of outputTargets) {
       fs.rmSync(path.join(resolved, name), { force: true });
       result.deletedOutputFiles++;
     }
-
-    if (deleteErrors) {
-      for (const name of files) {
-        const normalizedName = name.toLocaleLowerCase();
-        if (
-          !outputFiles.has(normalizedName)
-          && (normalizedName.endsWith('-errors.csv') || configuredErrorFiles.has(normalizedName))
-        ) {
-          fs.rmSync(path.join(resolved, name), { force: true });
-          result.deletedErrorFiles++;
-        }
-      }
+    for (const name of errorTargets) {
+      fs.rmSync(path.join(resolved, name), { force: true });
+      result.deletedErrorFiles++;
     }
     return result;
+  }
+
+  private static matchingFiles(files: string[], sheetNames: string[]): string[] {
+    const targets = new Set(sheetNames.map(name => `${name}.csv`.toLocaleLowerCase()));
+    return files.filter(name => targets.has(name.toLocaleLowerCase()));
   }
 
   private static assertNotProtected(folder: string, fileNames: string[], protectedFiles: string[]): void {

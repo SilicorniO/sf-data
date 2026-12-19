@@ -73,7 +73,8 @@ failure are already on disk. Error handling details: [troubleshooting.md](troubl
 - Error sheets are written only when an error occurs: `<action name>-errors.csv` unless
   `errorSheet` is set.
 - `cleanOutputFolderBeforeExecution` deletes only the output/error CSVs (and `table` tables) of
-  the actions in the selected range; other files are kept. It refuses to delete an input file.
+  the actions in the selected range; other files are kept. `deleteErrorFilesBeforeExecution`
+  is scoped the same way and deletes only their error CSVs. Neither deletes an input file.
 - **Keep the output folder separate from the input folder**, or produced CSVs become inputs on
   the next run.
 - `.sfdata-cache/work.sqlite` next to the config holds SQLite tables; it is safe to delete.

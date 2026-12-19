@@ -327,7 +327,7 @@ class SfGeneratorApp extends HTMLElement {
           <input data-app="deleteErrorFilesBeforeExecution" type="checkbox" ${app.deleteErrorFilesBeforeExecution ? 'checked' : ''}>
           <span>
             <strong>Delete previous error CSV files</strong>
-            <small>Removes generated <code>-errors.csv</code> and configured error-sheet files.</small>
+            <small>Deletes the error CSV files of the actions being executed.</small>
           </span>
         </label>
       </div>

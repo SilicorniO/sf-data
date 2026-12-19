@@ -189,15 +189,17 @@ async function main(): Promise<void> {
   console.log(`\n[2/6] Preparing output folder: ${options.outputFolder}`);
   try {
     const { cleanOutputFolderBeforeExecution, deleteErrorFilesBeforeExecution } = configuration.appConfiguration;
-    const selectedSheets = cleanOutputFolderBeforeExecution
-      ? selectedActions.flatMap(action => [actionOutputSheet(action), action.errorSheet])
+    const outputSheets = cleanOutputFolderBeforeExecution
+      ? selectedActions.map(action => actionOutputSheet(action))
         .filter((name): name is string => Boolean(name))
+      : [];
+    const errorSheets = cleanOutputFolderBeforeExecution || deleteErrorFilesBeforeExecution
+      ? selectedActions.map(action => action.errorSheet)
       : [];
     const cleanup = OutputCleaner.clean(
       options.outputFolder,
-      selectedSheets,
-      deleteErrorFilesBeforeExecution,
-      configuration.actions.map(action => action.errorSheet),
+      outputSheets,
+      errorSheets,
       [options.confFile, ...inputs.excelFiles, ...inputs.csvFiles].filter(Boolean)
     );
     if (cleanOutputFolderBeforeExecution) {
@@ -209,13 +211,14 @@ async function main(): Promise<void> {
       );
       console.log(
         `      Cleaned outputs of ${selectedActions.length} selected action(s): `
-        + `deleted ${cleanup.deletedOutputFiles} file(s), dropped ${droppedTables} SQLite table(s).`
+        + `deleted ${cleanup.deletedOutputFiles} output file(s) and ${cleanup.deletedErrorFiles} error file(s), `
+        + `dropped ${droppedTables} SQLite table(s).`
       );
-    }
-    if (deleteErrorFilesBeforeExecution) {
-      console.log(`      Deleted ${cleanup.deletedErrorFiles} previous error file(s).`);
-    }
-    if (!cleanOutputFolderBeforeExecution && !deleteErrorFilesBeforeExecution) {
+    } else if (deleteErrorFilesBeforeExecution) {
+      console.log(
+        `      Deleted ${cleanup.deletedErrorFiles} previous error file(s) of ${selectedActions.length} selected action(s).`
+      );
+    } else {
       console.log('      Cleanup disabled; existing output files are preserved until replaced.');
     }
   } catch (error: any) {
