@@ -148,7 +148,6 @@ class SfGeneratorApp extends HTMLElement {
     this.validation = result;
     if (result.valid) this.lastValidYaml = result.yaml;
     this.updateDocumentTitle();
-    const focus = this.captureFocus();
     this.rendering = true;
     this.innerHTML = `
       <header class="app-header">
@@ -192,43 +191,6 @@ class SfGeneratorApp extends HTMLElement {
       <div id="toast" class="toast" role="status" aria-live="polite"></div>`;
     this.rendering = false;
     this.bind();
-    this.restoreFocus(focus);
-  }
-
-  // render() rebuilds the whole DOM, so the field being typed in is replaced by a fresh,
-  // unfocused copy. Remember it by its data-* attribute so it can be found again.
-  captureFocus() {
-    const active = document.activeElement;
-    if (!active || !this.contains(active) || !active.matches('input, textarea, select')) return null;
-    if (active.hasAttribute('data-project-name-input')) return null;
-    const attribute = Array.from(active.attributes).find(attr => attr.name.startsWith('data-'));
-    if (!attribute) return null;
-    let selection = null;
-    try {
-      if (active.selectionStart !== null && active.selectionStart !== undefined) {
-        selection = [active.selectionStart, active.selectionEnd];
-      }
-    } catch {
-      /* number inputs and others without a text caret */
-    }
-    return {
-      selector: `${active.tagName.toLowerCase()}[${attribute.name}="${CSS.escape(attribute.value)}"]`,
-      selection,
-    };
-  }
-
-  restoreFocus(focus) {
-    if (!focus) return;
-    const { selector, selection } = focus;
-    const element = this.querySelector(selector);
-    if (!element) return;
-    element.focus({ preventScroll: true });
-    if (!selection) return;
-    try {
-      element.setSelectionRange(...selection);
-    } catch {
-      /* element type does not support a text selection */
-    }
   }
 
   projectTitle() {
@@ -314,7 +276,6 @@ class SfGeneratorApp extends HTMLElement {
 
   appPanel() {
     const app = state.appConfiguration;
-    const issues = this.validation.issues.filter(issue => issue.section === 'app');
     return `<section class="panel-section">
       <div class="section-heading">
         <div><p class="eyebrow">Step 1</p><h2>Application settings</h2></div>
@@ -370,8 +331,13 @@ class SfGeneratorApp extends HTMLElement {
           </span>
         </label>
       </div>
-      ${issues.length ? `<div class="form-error section-errors">${issues.map(issue => esc(issue.message)).join('<br>')}</div>` : ''}
+      <div data-app-issues>${this.appIssues()}</div>
     </section>`;
+  }
+
+  appIssues() {
+    const issues = this.validation.issues.filter(issue => issue.section === 'app');
+    return issues.length ? `<div class="form-error section-errors">${issues.map(issue => esc(issue.message)).join('<br>')}</div>` : '';
   }
 
   sheetsPanel() {
@@ -400,9 +366,17 @@ class SfGeneratorApp extends HTMLElement {
     </section>`;
   }
 
+  sheetIssueList(sheetIndex) {
+    return this.validation.issues.filter(issue => issue.path[0] === 'sheets' && issue.path[1] === sheetIndex);
+  }
+
+  sheetIssues(issues) {
+    return issues.length ? `<div class="field-error">${issues.map(issue => esc(issue.message)).join(' · ')}</div>` : '';
+  }
+
   sheetCard(sheet, sheetIndex) {
-    const issues = this.validation.issues.filter(issue => issue.path[0] === 'sheets' && issue.path[1] === sheetIndex);
-    return `<article class="card sheet-card ${sheet.collapsed ? 'collapsed' : ''} ${issues.length ? 'invalid' : ''}">
+    const issues = this.sheetIssueList(sheetIndex);
+    return `<article class="card sheet-card ${sheet.collapsed ? 'collapsed' : ''} ${issues.length ? 'invalid' : ''}" data-sheet-card="${sheetIndex}">
       <div class="card-header">
         <div class="sheet-title">
           <button class="collapse-button" data-toggle-sheet="${sheetIndex}" aria-expanded="${!sheet.collapsed}" aria-label="${sheet.collapsed ? 'Expand' : 'Collapse'} sheet ${esc(sheet.name || String(sheetIndex + 1))}">
@@ -430,7 +404,7 @@ class SfGeneratorApp extends HTMLElement {
             <button class="icon-button" data-remove-mapping="${sheetIndex}:${fieldIndex}" aria-label="Remove mapping">×</button>
           </div>`).join('')}
         <button class="text-button" data-add-mapping="${sheetIndex}">+ Add column mapping</button>
-        ${issues.length ? `<div class="field-error">${issues.map(issue => esc(issue.message)).join(' · ')}</div>` : ''}
+        <div data-sheet-issues="${sheetIndex}">${this.sheetIssues(issues)}</div>
       </div>`}
     </article>`;
   }
@@ -712,6 +686,12 @@ class SfGeneratorApp extends HTMLElement {
     this.querySelectorAll('[data-reset]').forEach(button => button.addEventListener('click', () => {
       if (confirm('Reset the entire configuration? This clears the autosaved draft.')) resetState();
     }));
+    this.bindIssueLinks();
+    this.bindRunPanel();
+    this.querySelector('sf-diagram-panel')?.update(state);
+  }
+
+  bindIssueLinks() {
     this.querySelectorAll('[data-issue]').forEach(button => button.addEventListener('click', () => {
       const issue = this.validation.issues[Number(button.dataset.issue)];
       if (issue.actionIndex !== null) this.openAction(issue.actionIndex, undefined, issue.path[2]);
@@ -721,8 +701,6 @@ class SfGeneratorApp extends HTMLElement {
         notify('tab');
       }
     }));
-    this.bindRunPanel();
-    this.querySelector('sf-diagram-panel')?.update(state);
   }
 
   bindRunPanel() {
@@ -883,14 +861,38 @@ class SfGeneratorApp extends HTMLElement {
     return 'the .env-configured org';
   }
 
-  // A field edit ('input') recomputes validation so the top error banner and the
-  // Save/Run enabled state stay in sync. A full re-render is cheap and keeps the
-  // banner's [data-issue] handlers wired without any surgical DOM patching.
+  // A field edit ('input') recomputes validation and patches only the parts that show it.
+  // It must not re-render: replacing the field being typed in loses focus and the caret.
   refreshValidation() {
     const result = generateYaml(state);
     this.validation = result;
     if (result.valid) this.lastValidYaml = result.yaml;
-    this.render();
+    this.updateValidationUi();
+  }
+
+  // Covers what is visible on the App and Sheets tabs, where 'input' edits happen. Action
+  // cards and the Run panel are refreshed by the full render() on tab switch.
+  updateValidationUi() {
+    const { valid } = this.validation;
+    const banner = this.querySelector('.validation-banner');
+    if (valid) {
+      banner?.remove();
+    } else if (banner) {
+      banner.innerHTML = this.issueSummary();
+    } else {
+      this.querySelector('.app-header')?.insertAdjacentHTML('afterend', `<div class="validation-banner">${this.issueSummary()}</div>`);
+    }
+    this.bindIssueLinks();
+    this.querySelectorAll('[data-save-config]').forEach(button => { button.disabled = !valid; });
+    const appIssues = this.querySelector('[data-app-issues]');
+    if (appIssues) appIssues.innerHTML = this.appIssues();
+    this.querySelectorAll('[data-sheet-card]').forEach(card => {
+      const sheetIndex = Number(card.dataset.sheetCard);
+      const issues = this.sheetIssueList(sheetIndex);
+      card.classList.toggle('invalid', issues.length > 0);
+      const slot = card.querySelector('[data-sheet-issues]');
+      if (slot) slot.innerHTML = this.sheetIssues(issues);
+    });
   }
 
   issueSummary() {
