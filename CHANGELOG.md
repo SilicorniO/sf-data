@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - New `sfdataui` executable, built from the same code as `sfdata`, for people who only use the browser builder. It always starts the builder and opens the browser (`--no-open` to skip it); in the VS Code integrated terminal it prints a hint to Cmd/Ctrl+click the URL instead, which opens the builder in a VS Code tab when `workbench.browser.openLocalhostLinks` is enabled. It accepts an optional project folder, `--port`, `--version`, `--help`, and `init [folder]`. It has no pipeline options, so pipelines can only be run from the UI. `npm run build:executables` also produces `sf-data-ui-*` binaries; install them with `scripts/install-sfdataui.sh` or `.ps1`.
 - `AI_GUIDE.md` and the skills explain the difference: with `sfdata` an AI may run pipelines from the shell; with `sfdataui` it only edits `conf.yaml` / `scripts.js` and asks the user to run them from the UI.
