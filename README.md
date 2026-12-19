@@ -71,7 +71,7 @@ That creates, only when each path is missing:
 
 - `input/` and `output/`
 - `conf.yaml` and `scripts.js`
-- `AI_GUIDE.md`
+- `AI_GUIDE.md` and the `ai-guide/` topic files it links to
 - `skills/build-config/` and `skills/build-script/`
 
 Running `init` again skips anything that already exists, so hand-edited files are
@@ -771,10 +771,14 @@ See `[examples/](examples/)` for runnable configurations.
 ## AI assistance
 
 To have an AI build a configuration for you, point it at [ai/AI_GUIDE.md](ai/AI_GUIDE.md)
-— a terse, complete spec of the config schema, the transform/check script contract, the
-folders, and the CLI.
+(`AI_GUIDE.md` in a project created by `init`). It is a short index with the rules an AI must
+always follow, and a table that tells it which topic file in [ai/ai-guide/](ai/ai-guide/) to
+open for the task at hand: the config reference, Salesforce actions, local actions, scripts,
+running, recipes, and troubleshooting. The AI reads only the files it needs, which keeps
+input tokens low.
 
-The [ai/skills/](ai/skills/) folder bundles two Claude Code skills:
+The [ai/skills/](ai/skills/) folder bundles two Claude Code skills that point into the same
+topic files:
 
 - **build-config** — author or edit a `conf.yaml`.
 - **build-script** — author the shared `scripts.js` (transform and check functions).

@@ -1,476 +1,134 @@
-# sf-data — AI Guide for Preparing an Execution
-
-This file tells an AI everything needed to help a user build a complete `sf-data` execution:
-the YAML config, transform scripts, folder usage, CLI invocation, and all parameters.
-
-`sf-data` runs an **ordered pipeline** of actions between CSV/Excel inputs and Salesforce,
-driven by **one YAML config file**. Sheets flow between actions in memory; produced sheets
-are written as CSV to the output folder. It ships as two executables: `sfdata` (full CLI,
-pipelines can be run from the shell) and `sfdataui` (browser UI only, pipelines are run by a
-human). **Before running anything, read §4.0** — it decides whether you may execute at all.
-
-> Source of truth: the Zod schema `src/schema/ExecConfSchema.ts` and the runnable
-> `examples/01..10/`. **Ignore `input/*.yaml`** — that is a deprecated, rejected format.
-
-> Task-focused skills that build on this guide live in `ai/skills/` — `build-config`
-> (author a `conf.yaml`) and `build-script` (author the shared `scripts.js`). They are not
-> auto-discovered; load with `--add-dir ai/skills` or copy into `.claude/skills/`.
-
----
-
-## 1. YAML config structure
-
-Root has these keys (unknown keys are rejected); only `appConfiguration` and `actions`
-carry required content. The transform script is **not** referenced in the YAML — it is
-passed on the command line with `--scriptFile` (see §2 and §5):
-
-```yaml
-name: "Contacts import"     # optional display name (single line, max 200 chars); no runtime effect
-appConfiguration: { ... }   # global settings
-sheets: [ ... ]             # optional header -> Salesforce API-name mappings
-actions: [ ... ]            # ordered pipeline steps
-```
-
-### appConfiguration (all optional, defaults shown)
-
-```yaml
-appConfiguration:
-  processingType: "api"                 # "api" (sync, default) | "bulk" (Bulk API v2) | "auto" (per-action by count)
-  autoBulkThreshold: 10000              # auto cutover: >= this many records -> bulk, else api
-  apiVersion: "58.0"                    # SF API version (examples use "63.0")
-  queryApiBatchSize: 2000               # 200..2000, Query page size
-  bulkApiMaxWaitSec: null               # bulk job timeout (runtime default 300)
-  bulkApiPollIntervalSec: null          # bulk poll interval (runtime default 5)
-  cleanOutputFolderBeforeExecution: false # delete output/error CSVs and tables of the actions being run
-  deleteErrorFilesBeforeExecution: false  # delete *-errors.csv before running
-```
-
-### sheets (optional) — rename input columns to SF API names
-
-Applies to sheets loaded from disk. If `apiName` is omitted it defaults to `name`.
-Sheet names are case-insensitive and must be unique.
-
-```yaml
-sheets:
-  - name: "contacts"          # sheet = CSV filename (no ext) or Excel worksheet name
-    fields:
-      - name: "Account"       # header in the file
-        apiName: "AccountId"  # name used from here on
-```
-
-### actions — the pipeline
-
-Actions run **sequentially in listed order**. A sheet name produced by one action
-(`outputSheet`) is consumed by a later action (`inputSheet`). Action names must be
-unique (case-insensitive). An action's `errorSheet` must differ from its own in/out sheets.
-
-**Common fields on every action:**
-
-| Field | Default | Meaning |
-|---|---|---|
-| `name` | (required) | Unique logical name. No `/ \ ..` or control chars. |
-| `type` | (required) | `get`/`insert`/`update`/`upsert`/`delete`/`transform`/`merge`/`check`/`miller`/`table`/`sql` |
-| `waitBeforeSeconds` | `0` | Delay before running this action |
-| `continueOnError` | `false` | If `true`, row errors don't halt the pipeline |
-| `errorSheet` | `<name>-errors` | Sheet/CSV for failed rows (adds `_ErrorMessage`) |
-| `errorRows` | `errors` | `errors` = only failed rows; `all` = all rows |
-
-**Per-type parameters:**
-
-```yaml
-# GET — query Salesforce into a new sheet (no input)
-- name: "Get Accounts"
-  type: "get"
-  outputSheet: "Accounts"       # required; replaces sheet if it exists
-  query: "SELECT Id, Name FROM Account"   # required (SOQL)
-
-# TRANSFORM — run a JS function row-by-row (function comes from the --scriptFile module)
-- name: "Resolve Accounts"           # this name is the key into the shared script file
-  type: "transform"
-  inputSheet: "contacts"        # required
-  outputSheet: "contacts-ready" # required
-
-# INSERT — create records
-- name: "Insert Contacts"
-  type: "insert"
-  object: "Contact"             # required (SF object API name)
-  inputSheet: "contacts-ready"  # required
-  outputSheet: "Inserted IDs"   # optional; columns _InputRow,Id
-  fields: ["FirstName","LastName","Email","AccountId"]  # optional; must NOT include Id
-
-# UPDATE — update by Id
-- name: "Update Opps"
-  type: "update"
-  object: "Opportunity"
-  inputSheet: "opps"
-  fields: ["Id","StageName","Amount"]   # optional; if given MUST include Id. No outputSheet.
-
-# UPSERT — insert-or-update by external id
-- name: "Upsert Products"
-  type: "upsert"
-  object: "Product2"
-  inputSheet: "products"
-  externalIdField: "External_Id__c"     # required
-  fields: ["External_Id__c","Name"]     # optional; if given MUST include externalIdField
-
-# DELETE — delete by Id (sends only Id column)
-- name: "Delete Old"
-  type: "delete"
-  object: "Account"
-  inputSheet: "to-delete"               # no fields / outputSheet
-
-# MERGE — join two sheets on a key (local, no Salesforce)
-- name: "Merge Data"
-  type: "merge"
-  primarySheet: "base"                  # non-empty primary cells win
-  secondarySheet: "extra"               # must differ from primarySheet; unmatched rows appended
-  outputSheet: "merged"
-  idField: "Id"                         # join key; duplicate ids throw
-
-# CHECK — assert a condition over one or more sheets (local, no Salesforce)
-- name: "Enough Employees"              # this name is the key into the shared script file
-  type: "check"
-  inputSheets: ["employees"]            # one or more sheets passed to the function
-  continueOnError: false                # false return -> one-row error sheet + stop unless continueOnError
-
-# MILLER — transform CSV with Miller/mlr (local, no Salesforce; requires `mlr` on PATH)
-- name: "Sort Employees"
-  type: "miller"
-  inputSheets: ["employees"]            # one or more; appended to mlr in order (multi = join verbs)
-  outputSheet: "employees-sorted"       # required; captures mlr's stdout
-  command: "sort -nr Salary"            # required; verb chain ONLY. Position an input mid-command
-                                        #   with {{sheetName}}, e.g. "join -j Id -f {{accounts}}"
-
-# TABLE — load a sheet into a SQLite table (local, no Salesforce; no output sheet)
-- name: "Index Employees"
-  type: "table"
-  inputSheet: "employees"               # required; the table is named after this sheet
-  columns:                              # optional; list ONLY fields to rename or type
-    - { source: "First Name", name: "first_name" }   # rename; keep default TEXT
-    - { source: "Salary", type: "INTEGER" }          # TEXT (default) | INTEGER | REAL | NUMERIC
-
-# SQL — run a read-only query over table-created tables into a new sheet (local, no Salesforce)
-- name: "Headcount By Department"
-  type: "sql"
-  inputSheets: ["employees"]            # each MUST have an earlier `table` action; referenced by sheet name
-  outputSheet: "department-summary"     # required; result columns/rows become the sheet
-  query: 'SELECT "Department", COUNT(*) AS "Headcount" FROM employees GROUP BY "Department"'  # must start with SELECT/WITH
-```
-
-`check` runs a JS function (from `--scriptFile`) that returns a boolean. See §2 for its
-signature — it differs from a transform function.
-
-`miller` needs **no** `--scriptFile`. `command` is the Miller **verb chain only**: the app
-runs `mlr --csv <command> <input file(s)>` and captures stdout as `outputSheet`, so never put
-`mlr`, `--csv`, or raw file paths in it. The command is tokenized in-process (single/double quotes
-respected) and passed to `mlr` as an argv array — never through a shell, so DSL expressions like
-`filter '$age > 30'` and chained verbs (`... then cut -f Name`) are safe. `mlr` must be installed
-and on `PATH`, or the run fails at preflight.
-
-To place a specific input mid-command, reference it with a `{{sheetName}}` placeholder (matched
-case-insensitively against `inputSheets`); the app substitutes that input's CSV path. Inputs you
-don't reference are still appended in order. This is required for join-style verbs, where Miller's
-`-f` flag names the left file and the trailing input is the streamed right file — e.g. with
-`inputSheets: [accounts, contacts]`, `command: "join -j Id -f {{accounts}}"` joins on `accounts`
-(left) with `contacts` streamed. A placeholder that doesn't name a declared input is a config error.
-
-`table` and `sql` are the SQLite pair. A `table` action loads its `inputSheet` into a SQLite
-table (named after the sheet, real field names as columns) as a **side effect** — it has no
-output sheet and produces no CSV. By default every column is imported as `TEXT` under its own
-name; list a column under `columns` only to rename it (`name`) or give it a SQL type (`type`:
-`TEXT`/`INTEGER`/`REAL`/`NUMERIC`) so numeric sorts and comparisons behave. Rename collisions
-(exact or case-insensitive) and unknown types fail at config parse. Once a sheet has a table,
-any later `merge`/lookup on that sheet transparently uses SQLite instead of loading the whole
-sheet into memory — this is how large files stay out-of-core (without a `table` action, `merge`
-runs in memory). A `sql` action then runs a **read-only** query (must start with `SELECT` or
-`WITH`; anything else is rejected at parse) over one or more table-created sheets, referenced by
-sheet name with real, optionally-quoted column names (`"First Name"`), and writes the result
-columns/rows to its `outputSheet`. Every listed `inputSheets` entry must have an earlier `table`
-action or the run fails with a message naming the missing table. Both actions are offline (no
-Salesforce auth); the shared SQLite database lives in a `work.sqlite` file under a `.sfdata-cache/`
-folder next to the config. It is always kept after the run for inspection (the path is printed at the
-end). Re-creating a table drops and recreates it, so its data is always replaced. With **Clean output
-folder before execution** enabled, the tables of the `table` actions being executed are dropped before
-the run; tables of actions outside the range stay.
-
----
-
-## 2. Transform and check scripts
-
-- **One shared file** for the whole config, holding both transform and check functions,
-  passed on the command line with `--scriptFile` (e.g. `--scriptFile ./scripts.js`,
-  resolved against the current working directory). It is a CommonJS module that
-  **exports an object keyed by action name**:
-  `module.exports = { "Resolve Accounts": function (row, ctx) { ... }, ... }`.
-- The key **must exactly match** the transform action's `name`. Action names are unique
-  (case-insensitive), so keys never collide.
-- The file may `require()` sibling modules and declare module-level `const`/helpers above
-  `module.exports` to share logic and data across functions.
-- **The file is loaded once and validated before any action runs** — a missing key or a
-  non-function value fails preflight.
-
-**You (the AI) may author or edit this file directly.** Write plain, human-readable code —
-you do **not** need any special comment markers. The only rules the tooling relies on:
-
-- Each transform's function is an object property whose **key is the quoted action name**
-  exactly as written in the YAML (single or double quotes), e.g. `'Resolve Accounts': function (row, ctx) { ... }`.
-- The value is a `function` expression (named or anonymous) or an arrow function.
-- Module-level `const`/`require` above the export are fine and run once when the file loads.
-
-The offline generator's importer parses this format by matching each YAML transform name to
-its object key, so a file you write by hand loads straight into the per-action editors. One
-caveat when a user then re-exports from the generator UI: each function is edited in isolation,
-so **module-level `const`s and `require`s at the top of the file are not carried back into the
-per-action editors** and would be dropped on a UI round-trip. If code must be shared across
-functions and the user edits in the UI, prefer a sibling module pulled in with `require()`
-inside each function (or inline the shared value in each function) rather than a top-level
-`const`. The CLI runs hand-written top-level declarations fine regardless.
-
-**Signature:** `(row, context) => row | null`
-
-- `row`: mutable object, `{ [field: string]: string }` — all values are strings, keyed by
-  the mapped/API field names. Mutate it or return a new object.
-- Return the row to keep it; return **`null` to drop the row**. Returning a non-object throws.
-- Output columns = union of returned keys, in first-seen order.
-- Per-row thrown errors are written to the action's error sheet (no crash).
-- `context.lookup(sheetName, matchField, value)` → first matching row or `undefined`.
-- `context.lookupAll(sheetName, matchField, value)` → array of matching rows.
-
-**Example** (`examples/02-insert-contacts/scripts.js`):
-
-```js
-module.exports = {
-  'Resolve Contact Accounts': function (row, { lookup }) {
-    const account = lookup('Accounts', 'Name', row.AccountId);
-    if (!account) throw new Error(`Account "${row.AccountId}" was not found.`);
-    row.AccountId = account.Id;   // replace name with real SF Id
-    return row;
-  },
-};
-```
-
-Return `null` to filter (skip) a row; derive new columns by assigning `row.NewCol = ...`.
-
-### Check functions — a different shape
-
-A `check` action's function lives in the same shared file, keyed by the action `name`, but
-its signature and inputs differ from a transform:
-
-**Signature:** `(sheets, context) => boolean`
-
-- `sheets`: an object keyed by the action's `inputSheets`. Each value is a **`DataSheet`**:
-  `{ name: string, fieldNames: string[], data: string[][] }`. Unlike a transform's `row`
-  object, `data` is an **array of rows where each row is an array of string cells** —
-  access a column positionally via `sheet.fieldNames.indexOf('Column')`.
-- `context`: the same `lookup` / `lookupAll` helpers as transforms (lookup rows are
-  objects keyed by field name).
-- **Return a boolean.** A non-boolean return is a **fatal** error. Returning `false` writes
-  a one-row error sheet (`<name>-errors`) and stops the pipeline unless the action sets
-  `continueOnError: true`.
-
-**Example** (`examples/08-check-rowcount/scripts.js`):
-
-```js
-module.exports = {
-  'Enough Employees': function (sheets) {
-    return sheets['employees'].data.length > 3;   // more than 3 rows
-  },
-  'No Placeholder Departments': function (sheets) {
-    const sheet = sheets['employees'];
-    const column = sheet.fieldNames.indexOf('Department');
-    if (column < 0) return true;                   // column absent -> nothing to check
-    return sheet.data.every(row => row[column] !== 'XXXX');
-  },
-};
-```
-
----
-
-## 3. Folders & files
-
-- **Inputs** (any combination): `--csvFiles` (one or more CSVs), `--excelFile` (one workbook,
-  each worksheet becomes a sheet), `--inputFolder` (scans a folder **non-recursively** for
-  `.csv` and Excel `.xlsx/.xls/.xlsm/.xlsb`).
-- **Sheet name** = CSV file base name (no extension) or the Excel worksheet name. Two inputs
-  resolving to the same sheet name (case-insensitive) are rejected.
-- **Output:** `--outputFolder` (default `./`). Every produced sheet is written as
-  `<sheetName>.csv` (header row + string rows). Sheets are streamed to disk as produced.
-- Intermediate sheets live in memory and are released after last use. `outputSheet` on
-  insert has columns `_InputRow,Id`.
-- `cleanOutputFolderBeforeExecution` deletes only what the actions being executed produce (their
-  `outputSheet` and `errorSheet` CSVs, and the tables of `table` actions), following
-  `--fromTask`/`--toTask`. Outputs of actions outside the range and any other files are kept. It
-  refuses to delete a file that is a selected input.
-
-Convention: keep `conf.yaml`, input CSV/Excel, and the shared transform script (e.g.
-`scripts.js`, passed with `--scriptFile`) together in one folder (see `examples/`), and
-point `--outputFolder` at a separate `output/` dir.
-
----
-
-## 4. Execution
-
-### 4.0 Which executable is in use — check this first
-
-Both executables are built from the same code and read the same `conf.yaml` and `scripts.js`.
-They differ in who may run a pipeline:
-
-| Executable | How pipelines run | What you (an AI) may do |
-|---|---|---|
-| `sfdata` | From the shell (§4.1, §5), or from the browser with `sfdata --ui` | Write `conf.yaml` / `scripts.js` and run the pipeline from the shell |
-| `sfdataui` | Only from the browser UI, by a human clicking **Run** | Write `conf.yaml` / `scripts.js`; **never run the pipeline** |
-
-Treat the project as **`sfdataui` (UI-only) mode** when the user says they use `sfdataui`, or when
-`sfdata --version` fails (command not found) and you are not inside the sf-data source repository
-(where `node dist/Index.js` exists). Otherwise you are in `sfdata` mode.
-
-In **`sfdataui` mode**:
-
-- Only create or edit `conf.yaml` and `scripts.js` (and input files the user explicitly asks for)
-  in the project folder. The UI always runs with `input/` as the input folder, `output/` as the
-  output folder, and `scripts.js` as the script file, so sheet names come from the files in
-  `input/`. Validate the files by re-checking §1–§3 and the checklist at the end; you cannot
-  execute them.
-- Then hand over to the human: ask them to **reload the sf-data page** in the browser (the page
-  loads `conf.yaml` / `scripts.js` from the folder when it opens; without a reload, saving or
-  running from the page overwrites your edits with its previous state), review it, and click
-  **Run**. If the UI is not running, ask them to start it with `sfdataui` from the project folder.
-- Never start `sfdataui` yourself, never call its local HTTP endpoints (for example with `curl`
-  to `127.0.0.1:3111`), never look for or reuse its access token, and never run the pipeline any
-  other way (`node`, `npx ts-node`, another copy of sf-data). Running is reserved for the human,
-  who reviews each run and confirms writes to production orgs.
-- Reading results is fine: the human can paste the run log, and you may read the CSV files in
-  `output/` (including `*-errors` files) to diagnose and fix the configuration.
-
-`sfdataui` itself only accepts `[folder]`, `--port`, `--no-open`, `--version`, `--help`, and
-`init [folder]`; it has no pipeline options.
-
-### 4.1 Running with `sfdata` (CLI)
+# sf-data — AI Guide (start here)
+
+`sf-data` runs an **ordered pipeline** of actions between CSV/Excel sheets and Salesforce,
+defined by one YAML file (`conf.yaml`) and, when needed, one JavaScript module (`scripts.js`).
+This index holds the rules you must always follow. **Open only the topic files your task
+needs** (table below); each one is self-contained.
+
+**Layouts.** In a project created by `sfdata init` / `sfdataui init`, this file sits next to
+`conf.yaml`, `scripts.js`, `input/`, `output/`, `ai-guide/`, and `skills/`, and these files are
+the authority. In the sf-data source repository this file is `ai/AI_GUIDE.md`, the schema
+`src/schema/ExecConfSchema.ts` and the runnable `examples/01..10/` are the source of truth, and
+you run `node dist/Index.js` (after `npm run build`) instead of `sfdata`. Ignore `input/*.yaml`
+files: that is a deprecated, rejected format.
+
+## Which files to read
+
+| Task | Read |
+|---|---|
+| Create or edit `conf.yaml` | [ai-guide/config.md](ai-guide/config.md) |
+| …with `get`, `insert`, `update`, `upsert`, `delete`; Salesforce value formats; authentication | also [ai-guide/salesforce-actions.md](ai-guide/salesforce-actions.md) |
+| …with `merge`, `check`, `miller`, `table`, `sql` | also [ai-guide/local-actions.md](ai-guide/local-actions.md) |
+| Write or fix `scripts.js` (transform and check functions) | [ai-guide/scripts.md](ai-guide/scripts.md) |
+| Run a pipeline; inputs, outputs, partial runs, CLI flags, what the UI does to your files | [ai-guide/running.md](ai-guide/running.md) |
+| A common job: minimal project, parent–child insert, update by key, skip existing, upsert, delete by query, validation gate, SQL join, date/format conversion | [ai-guide/recipes.md](ai-guide/recipes.md) |
+| A run failed, or an `*-errors.csv` exists | [ai-guide/troubleshooting.md](ai-guide/troubleshooting.md) |
+
+## May you run pipelines? Decide first
+
+There are two executables, built from the same code and reading the same files:
+
+- **`sfdata` mode** (default): you may run pipelines from the shell, with the approval rule
+  in step 6 below.
+- **`sfdataui` mode**: use it when the user says they use `sfdataui`, or when `sfdata
+  --version` fails and you are not inside the sf-data source repository. In this mode:
+  - Only create or edit `conf.yaml` and `scripts.js` (and input files the user asks for).
+  - **Never run a pipeline** in any way: do not start `sfdataui`, do not call its local HTTP
+    endpoints (e.g. `127.0.0.1:3111`), do not look for its access token, and do not use
+    `node`, `npx`, or another copy of sf-data.
+  - Hand over: ask the human to **reload the sf-data page** (otherwise the page overwrites
+    your edits with its previous state), review, and click **Run** — first with **To** set to
+    the last action before the first write, then the rest. If the UI is not running, ask them
+    to start `sfdataui` in the project folder.
+  - Reading results is fine: pasted logs and the CSVs in `output/`.
+
+## Workflow
+
+1. Decide the mode (above).
+2. Read the **real input headers**: first line of each CSV in `input/`, first row of each
+   Excel worksheet. Field names are matched exactly, case included.
+3. Read the existing `conf.yaml` and `scripts.js` and modify them in place.
+4. Write the files following the topic files. Every `transform`/`check` action name must equal
+   its key in `scripts.js`.
+5. **Dry run** (`sfdata` mode): run with `--toTask "<last action before the first write>"` and
+   inspect the CSVs in `output/`. Offline actions never touch Salesforce; `get` only reads.
+6. **Approval before writes:** before any range containing `insert`, `update`, `upsert`, or
+   `delete`, tell the user the target org (`SF_INSTANCE_URL` from the environment/`.env`, or
+   `sf org display`), the write actions, and their row counts, and wait for a clear yes. The
+   CLI has no production confirmation; this check is your responsibility.
+7. Run, read the log and every `*-errors.csv` (`_ErrorMessage` column), fix, and re-run the
+   failed part with `--fromTask`.
 
 ```bash
-# Installed executable, from a project folder created by `sfdata init`
-sfdata -c conf.yaml -s scripts.js -i input -o output
+sfdata -c conf.yaml -s scripts.js -i input -o output [--fromTask <name|n>] [--toTask <name|n>]
 ```
 
-Inside the sf-data source repository:
+`-s` is required whenever the config has a `transform` or `check` action.
 
-```bash
-npm install && npm run build
-
-# Run a config with a CSV input, writing results to ./output
-# Pass --scriptFile whenever the config has a transform or check action.
-node dist/Index.js -c examples/02-insert-contacts/conf.yaml \
-  -s examples/02-insert-contacts/scripts.js \
-  -v examples/02-insert-contacts/contacts.csv -o output
-
-# Or run from TypeScript without building:
-npx ts-node src/Index.ts --confFile <conf.yaml> --scriptFile <scripts.js> \
-  --csvFiles <data.csv> --outputFolder output
-```
-
-Phases: load+validate YAML → prepare output folder → index inputs → field mappings + SF auth
-(only if a Salesforce action is in range; `transform`, `check`, `merge`, `miller`, `table`, and `sql` are offline) →
-run selected actions in order (streaming output) → flush remaining sheets. Exit code 1 on
-failure; accepted row-errors still exit 0.
-
-There is also a **browser builder UI**: `npm run build:web` →
-`dist-web/execconf_generator.html` (forms + validation). Opened as a `file://`
-document it only authors config and does not execute anything; served by the
-`sfdata --ui` or `sfdataui` daemon it can also run the pipeline from a browser. **The
-UI is a human tool — as an AI, never start it or call its endpoints.** Write `conf.yaml`
-and the transform script directly to disk; then, in `sfdata` mode, run the CLI as in
-§4.1/§5, and in `sfdataui` mode hand over to the human as in §4.0.
-Each transform action edits its function in an in-browser editor; **Download** writes
-both `conf.yaml` and the shared script file, and **importing** them together (select the
-`.yaml` and the shared `.js` at once) preloads every transform's code automatically,
-matched to each action by its quoted name key. A file written by hand or by an AI loads
-the same way — no special comment markers are needed. The generator rebuilds the shared
-file from the editors, so a hand-authored top-of-file `require('./helper')` or module-level
-`const` is not preserved across a UI round-trip — the CLI still runs such hand-written files
-fine.
-
----
-
-## 5. CLI parameters
-
-| Flag | Alias | Required | Default | Meaning |
-|---|---|---|---|---|
-| `--confFile <path>` | `-c` | **yes** | — | YAML config file |
-| `--csvFiles <paths...>` | `-v` | no | — | One or more CSV inputs |
-| `--excelFile <path>` | `-e` | no | — | One Excel workbook |
-| `--inputFolder <path>` | `-i` | no | — | Scan folder (non-recursive) for CSV+Excel |
-| `--scriptFile <path>` | `-s` | only if a transform or check exists | — | Shared CommonJS module of transform + check functions (keyed by action name), resolved against cwd |
-| `--outputFolder <path>` | `-o` | no | `./` | Output CSV folder |
-| `--fromTask <name\|index>` | — | no | first action | Start action (name, case-insensitive, or 1-based index) |
-| `--toTask <name\|index>` | — | no | last action | End action (inclusive) |
-
-Use `--fromTask`/`--toTask` to run a sub-range of the pipeline (e.g. re-run only step 3).
-
----
-
-## 6. Salesforce authentication (env vars / `.env`)
-
-Precedence: **bearer token → client credentials → Salesforce CLI**.
-Auth is only performed when the run includes a non-`transform`/`check`/`merge`/`miller`/`table`/`sql` action.
-
-- **Bearer:** `SF_ACCESS_TOKEN` + `SF_INSTANCE_URL` (both required).
-- **Client credentials:** `SF_CLIENT_ID` + `SF_CLIENT_SECRET` + `SF_INSTANCE_URL` (all three).
-- **SF CLI fallback:** none set → uses the active org via the `sf` CLI.
-
-Pure `transform`/`check`/`merge`/`miller`/`table`/`sql`-only pipelines need no Salesforce credentials.
-(`miller` additionally requires the `mlr` binary on `PATH`.)
-
----
-
-## 7. Minimal complete example
-
-Folder `myjob/` with `conf.yaml`, `contacts.csv`, and `scripts.js` (exporting a
-`"Resolve Contact Accounts"` function):
+## Config at a glance
 
 ```yaml
-# myjob/conf.yaml
-appConfiguration:
-  processingType: "api"
-  apiVersion: "63.0"
-sheets:
+name: "Contacts import"        # optional display name
+appConfiguration:              # optional; defaults: processingType "api", apiVersion "58.0"
+  processingType: "api"        # "api" | "bulk" | "auto"
+  apiVersion: "63.0"           # MUST be quoted
+sheets:                        # optional: rename input headers to API names
   - name: "contacts"
-    fields:
-      - name: "AccountId"
-        apiName: "AccountId"
-actions:
+    fields: [{ name: "Account", apiName: "AccountId" }]
+actions:                       # run top to bottom; an outputSheet feeds later inputSheets
   - name: "Get Accounts"
     type: "get"
     outputSheet: "Accounts"
     query: "SELECT Id, Name FROM Account"
-  - name: "Resolve Contact Accounts"
-    type: "transform"
-    inputSheet: "contacts"
-    outputSheet: "contacts-ready"
-  - name: "Insert Contacts"
-    type: "insert"
-    object: "Contact"
-    inputSheet: "contacts-ready"
-    outputSheet: "Inserted Contact IDs"
-    fields: ["FirstName","LastName","Email","Phone","Title","AccountId"]
 ```
 
-```bash
-node dist/Index.js -c myjob/conf.yaml -s myjob/scripts.js -v myjob/contacts.csv -o output
-```
+| `type` | Required keys | Optional keys | Salesforce |
+|---|---|---|---|
+| `get` | `outputSheet`, `query` | — | reads |
+| `insert` | `object`, `inputSheet` | `outputSheet` (`_InputRow,Id`), `fields` (without `Id`) | writes |
+| `update` | `object`, `inputSheet` | `fields` (must include `Id`) | writes |
+| `upsert` | `object`, `inputSheet`, `externalIdField` | `fields` (must include it) | writes |
+| `delete` | `object`, `inputSheet` | — (sends only `Id`) | writes |
+| `transform` | `inputSheet`, `outputSheet` | — (function in `scripts.js`) | no |
+| `merge` | `primarySheet`, `secondarySheet`, `outputSheet`, `idField` | — | no |
+| `check` | `inputSheets` | — (function in `scripts.js`) | no |
+| `miller` | `inputSheets`, `outputSheet`, `command` | — (needs `mlr`) | no |
+| `table` | `inputSheet` | `columns` | no |
+| `sql` | `inputSheets`, `outputSheet`, `query` | — | no |
 
-In `sfdataui` mode, stop after writing the files and hand over to the human (§4.0).
+Every action also accepts `waitBeforeSeconds` (0), `continueOnError` (false), `errorSheet`
+(`<name>-errors`), and `errorRows` (`errors` | `all`). Unknown keys are rejected.
 
-## Checklist for a complete execution
+## Rules that bite
 
-In `sfdataui` mode, check the items about the files and skip the ones about command-line flags:
-the UI passes `--scriptFile`, `--inputFolder input` and `--outputFolder output` itself.
+- **Field names are exact and case-sensitive** (`fields`, `idField`, `externalIdField`,
+  mappings, lookups, `row.X`). Sheet and action names ignore case.
+- **Script values must be `function (...) { ... }`**: arrow and `async` functions are replaced
+  by a do-nothing function when the user saves from the UI. Keep any `// >>> action:` /
+  `// <<< action:` markers and wrap new functions in them. Put helpers inside each function.
+- **Blank cells clear fields** on `update`/`upsert` in `api` mode (sent as `null`); `bulk`
+  ignores blanks. List in `fields` only the columns you mean to change.
+- **Always give write actions an explicit `fields` list**; without it every column is sent,
+  including helper columns.
+- **Writes are not transactional**: rows succeed or fail one by one. Re-running an insert
+  duplicates the rows that already succeeded.
+- **Values must be in Salesforce format** (dates `YYYY-MM-DD`, booleans `true`/`false`, plain
+  numbers, Ids instead of names). Excel dates arrive as serial numbers.
+- **`get` relationship fields differ by mode**: `Account.Name` is a JSON column `Account` in
+  `api` mode and a flat `Account.Name` column in `bulk` mode.
+- **SQL**: quote sheet names with spaces or hyphens (`FROM "contacts-ready"`); a `sql` action's
+  `table` actions must run in the same range.
+- **Output folder ≠ input folder.** Partial runs read earlier results from `output/`.
+- **Saving from the UI rewrites `conf.yaml` without comments**; don't keep important notes there.
 
-- [ ] `--confFile` points to a valid YAML with `actions`.
-- [ ] Every `inputSheet` is either an input file's sheet or a prior action's `outputSheet`.
-- [ ] `fields` rules honored: insert excludes `Id`; update includes `Id`; upsert includes `externalIdField`.
-- [ ] If any transform or check exists, `--scriptFile` is passed and the shared file exports a function keyed by each transform/check action's `name`.
-- [ ] If any `miller` action exists, `mlr` is installed on `PATH` and each `command` is a verb chain only (no `mlr`, `--csv`, or raw file paths); any `{{sheetName}}` placeholder names a declared input.
-- [ ] Every `sql` action's `inputSheets` each have an earlier `table` action; the `query` starts with `SELECT`/`WITH` and quotes identifiers with spaces or reserved words.
-- [ ] Inputs supplied via `-v`/`-e`/`-i`; sheet names don't collide.
-- [ ] SF auth env vars set if any get/insert/update/upsert/delete action runs.
-- [ ] `--outputFolder` set.
+## Checklist
+
+- [ ] Every `inputSheet` is an input file's sheet name or an earlier action's `outputSheet`.
+- [ ] Field names match the real headers exactly; `fields` rules per type are honored.
+- [ ] Write actions list explicit `fields`; values are in Salesforce format; no unintended blanks.
+- [ ] Each `transform`/`check` has a `function` keyed by its exact name in `scripts.js`;
+      transforms return `row` or `null`, checks return a boolean; markers kept.
+- [ ] `miller` commands are verb chains only; `sql` queries start with `SELECT`/`WITH`.
+- [ ] Inputs via `-v`/`-e`/`-i`; `-s` passed if scripts exist; output folder separate.
+- [ ] Credentials available if a Salesforce action runs.
+- [ ] Offline part dry-run and inspected; user approved the target org before any write.

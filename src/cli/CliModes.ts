@@ -85,7 +85,8 @@ export function runUiMode(options: UiModeOptions): void {
 
 /**
  * Scaffolds a base sf-data project (input/output folders, conf.yaml, scripts.js, AI_GUIDE.md,
- * and the skills/ folder) in `cwd`, creating the folder when it does not exist yet.
+ * the ai-guide/ topic files, and the skills/ folder) in `cwd`, creating the folder when it
+ * does not exist yet.
  */
 export function runInitMode(cwd: string): void {
   console.log('SF Data project initializer');

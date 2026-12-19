@@ -22,15 +22,27 @@ const CONF_TEMPLATE_SOURCE = 'skills/build-config/templates/conf.yaml';
 /** The build-script template doubles as the project's starter scripts.js. */
 const SCRIPT_TEMPLATE_SOURCE = 'skills/build-script/templates/scripts.js';
 
+/** Topic files of the AI guide, loaded on demand from the `AI_GUIDE.md` index. */
+const AI_GUIDE_TOPICS = [
+  'config.md',
+  'salesforce-actions.md',
+  'local-actions.md',
+  'scripts.md',
+  'running.md',
+  'recipes.md',
+  'troubleshooting.md',
+];
+
 /**
  * Every file the `init` command writes, in creation order. The two starter files at the
- * project root reuse the skill templates as their content; the `skills/` tree and the root
- * `AI_GUIDE.md` mirror the `ai/` sources verbatim.
+ * project root reuse the skill templates as their content; the root `AI_GUIDE.md`, the
+ * `ai-guide/` topic files, and the `skills/` tree mirror the `ai/` sources verbatim.
  */
 export const TEMPLATE_MANIFEST: TemplateEntry[] = [
   { source: CONF_TEMPLATE_SOURCE, destination: 'conf.yaml' },
   { source: SCRIPT_TEMPLATE_SOURCE, destination: 'scripts.js' },
   { source: 'AI_GUIDE.md', destination: 'AI_GUIDE.md' },
+  ...AI_GUIDE_TOPICS.map(topic => ({ source: `ai-guide/${topic}`, destination: `ai-guide/${topic}` })),
   { source: 'skills/build-config/SKILL.md', destination: 'skills/build-config/SKILL.md' },
   { source: CONF_TEMPLATE_SOURCE, destination: 'skills/build-config/templates/conf.yaml' },
   { source: 'skills/build-script/SKILL.md', destination: 'skills/build-script/SKILL.md' },

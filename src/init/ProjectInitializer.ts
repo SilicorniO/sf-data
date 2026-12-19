@@ -1,7 +1,8 @@
 // src/init/ProjectInitializer.ts
 //
 // Scaffolds a base sf-data project in a target folder: the input/ and output/ folders, a
-// starter conf.yaml and scripts.js, the AI_GUIDE.md at the root, and a skills/ folder with
+// starter conf.yaml and scripts.js, the AI_GUIDE.md index at the root with its ai-guide/ topic
+// files, and a skills/ folder with
 // the build-config and build-script skills. Existing files are never overwritten — only
 // missing files and folders are created — so the command is safe to re-run.
 //
