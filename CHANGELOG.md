@@ -17,6 +17,7 @@
 - `--ui`: the Salesforce org selector is only shown when the "Salesforce CLI org" source is selected.
 - `cleanOutputFolderBeforeExecution` now deletes only what the actions being executed produce: their output and error CSVs, and the SQLite tables of `table` actions. It follows `--fromTask` / `--toTask`, so a partial run keeps the outputs of the other actions. Other files in the output folder are no longer deleted, and the SQLite database is always kept after the run.
 - `deleteErrorFilesBeforeExecution` is scoped the same way: it deletes only the error CSVs of the actions being executed, instead of every `*-errors.csv` in the output folder.
+- `--ui` and `sfdataui`: dark mode. By default the builder follows the operating system's light or dark setting. The App tab has a Theme selector (System default, Light, Dark) that applies immediately and is saved as the optional `appConfiguration.theme` (`light` | `dark`) in `conf.yaml`. "System default" leaves the key out. The CLI accepts and ignores it.
 - Optional top-level `name` in `conf.yaml`. The `--ui` builder header shows it with the working folder path, and you can rename the project inline. The CLI prints it when it loads the configuration.
 
 ## 1.0.1

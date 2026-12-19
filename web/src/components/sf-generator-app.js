@@ -4,6 +4,7 @@ import { ACTION_TYPES, actionDescription, createAction, isProductionWrite, range
 import { notify, persistDraft, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
 import { analyzeSharedScript, buildSharedScript, generateYaml, parseSharedScript, parseYaml } from '../yaml.js';
 import { esc, toast } from '../utils.js';
+import { applyTheme } from '../theme.js';
 import { confirmDialog } from '../confirm-dialog.js';
 import { checkDaemon, clearLegacySession, daemonPossible, fetchAuth, fetchConfig, fetchInputs, preflightRun, saveConfig, runPipeline, stopPipeline } from '../execute.js';
 import './sf-action-modal.js';
@@ -138,6 +139,7 @@ class SfGeneratorApp extends HTMLElement {
     this.validation = result;
     if (result.valid) this.lastValidYaml = result.yaml;
     this.updateDocumentTitle();
+    applyTheme(state.appConfiguration.theme);
     this.rendering = true;
     this.innerHTML = `
       <header class="app-header">
@@ -305,6 +307,15 @@ class SfGeneratorApp extends HTMLElement {
           <span>Bulk poll interval (seconds)</span>
           <input data-app="bulkApiPollIntervalSec" type="number" min="1" value="${esc(app.bulkApiPollIntervalSec ?? '')}" placeholder="Runtime default: 5">
           <small class="hint">Leave empty to use the runtime default.</small>
+        </label>
+        <label class="field">
+          <span>Theme</span>
+          <select data-app="theme">
+            <option value="" ${app.theme ? '' : 'selected'}>System default</option>
+            <option value="light" ${app.theme === 'light' ? 'selected' : ''}>Light</option>
+            <option value="dark" ${app.theme === 'dark' ? 'selected' : ''}>Dark</option>
+          </select>
+          <small class="hint">System default follows your OS setting.</small>
         </label>
         <label class="check-field cleanup-option">
           <input data-app="cleanOutputFolderBeforeExecution" type="checkbox" ${app.cleanOutputFolderBeforeExecution ? 'checked' : ''}>
@@ -571,6 +582,7 @@ class SfGeneratorApp extends HTMLElement {
     }));
     this.querySelectorAll('[data-app]').forEach(input => input.addEventListener('input', () => {
       state.appConfiguration[input.dataset.app] = input.type === 'checkbox' ? input.checked : input.value;
+      if (input.dataset.app === 'theme') applyTheme(input.value);
       // Switching processingType shows/hides mode-specific fields (e.g. the auto
       // threshold), so re-render the panel rather than only refreshing the preview.
       notify(input.dataset.app === 'processingType' ? 'structure' : 'input');

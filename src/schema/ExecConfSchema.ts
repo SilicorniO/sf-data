@@ -208,6 +208,8 @@ const appConfigurationSchema = z.object({
   // Auto mode cutover: at or above this record count an action uses Bulk API v2,
   // below it the synchronous API.
   autoBulkThreshold: z.number().int().positive().default(10000),
+  // UI color theme only; the CLI ignores it. Omitted means "follow the OS setting".
+  theme: z.enum(['light', 'dark']).optional(),
 }).strict().default({
   processingType: 'api',
   bulkApiMaxWaitSec: null,

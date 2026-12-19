@@ -438,6 +438,10 @@ error-sheet CSV, and the SQLite table of each selected `table` action. Defaults
 to `false`
 - `deleteErrorFilesBeforeExecution`: before loading inputs, delete the error-sheet
 CSV of each selected action; defaults to `false`
+- `theme`: color theme of the `--ui` / `sfdataui` builder, `light` or `dark`.
+Leave it out (the default) to follow the operating system setting. The builder's
+App tab has a Theme selector that applies immediately and writes the key on Save;
+"System default" removes it. The CLI ignores this setting.
 
 Both options follow the execution range (`--fromTask` / `--toTask`). A run from the
 first action to the last covers every action. A partial run keeps the outputs, error

@@ -1,9 +1,47 @@
 import { basicSetup, EditorView } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
 import * as Papa from 'papaparse';
 import { ACTION_TYPES, changeActionType, createAction, ensureIdentifierField } from '../actions.js';
 import { issuesByField, validateActionDraft } from '../modal.js';
 import { esc, toast } from '../utils.js';
+
+// Colors come from the --cm-* tokens in main.css, so the editor follows the page theme
+// without being reconfigured when it changes.
+const scriptEditorTheme = EditorView.theme({
+  '&': { color: 'var(--cm-text)', backgroundColor: 'var(--cm-bg)' },
+  '.cm-content': { caretColor: 'var(--cm-cursor)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--cm-cursor)' },
+  '.cm-selectionBackground': { background: 'var(--cm-selection)' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: 'var(--cm-selection-focused)' },
+  '.cm-gutters': { backgroundColor: 'var(--cm-gutter-bg)', color: 'var(--cm-gutter-text)', borderRight: '1px solid var(--border)' },
+  '.cm-activeLine': { backgroundColor: 'var(--cm-active-line)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--cm-active-gutter)' },
+  '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--cm-matching-bracket)' },
+  '.cm-panels': { backgroundColor: 'var(--surface-soft)', color: 'var(--text)' },
+  '.cm-tooltip': { backgroundColor: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border)' },
+});
+
+const scriptHighlightStyle = HighlightStyle.define([
+  { tag: tags.meta, color: 'var(--cm-meta)' },
+  { tag: tags.link, textDecoration: 'underline' },
+  { tag: tags.heading, textDecoration: 'underline', fontWeight: 'bold' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.keyword, color: 'var(--cm-keyword)' },
+  { tag: [tags.atom, tags.bool, tags.url, tags.contentSeparator, tags.labelName], color: 'var(--cm-atom)' },
+  { tag: [tags.literal, tags.inserted], color: 'var(--cm-number)' },
+  { tag: [tags.string, tags.deleted], color: 'var(--cm-string)' },
+  { tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: 'var(--cm-regexp)' },
+  { tag: tags.definition(tags.variableName), color: 'var(--cm-definition)' },
+  { tag: [tags.local(tags.variableName), tags.special(tags.variableName), tags.macroName], color: 'var(--cm-variable)' },
+  { tag: [tags.typeName, tags.namespace, tags.className], color: 'var(--cm-type)' },
+  { tag: tags.definition(tags.propertyName), color: 'var(--cm-property)' },
+  { tag: tags.comment, color: 'var(--cm-comment)' },
+  { tag: tags.invalid, color: 'var(--cm-invalid)' },
+]);
 
 class SfActionModal extends HTMLElement {
   constructor() {
@@ -503,6 +541,8 @@ class SfActionModal extends HTMLElement {
       extensions: [
         basicSetup,
         javascript({ commonjs: true }),
+        scriptEditorTheme,
+        syntaxHighlighting(scriptHighlightStyle),
         EditorView.lineWrapping,
         EditorView.updateListener.of(update => {
           if (update.docChanged) this.draft.scriptContent = update.state.doc.toString();

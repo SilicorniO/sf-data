@@ -22,6 +22,7 @@ export function buildConfiguration(state) {
   }
   if (app.cleanOutputFolderBeforeExecution) appConfiguration.cleanOutputFolderBeforeExecution = true;
   if (app.deleteErrorFilesBeforeExecution) appConfiguration.deleteErrorFilesBeforeExecution = true;
+  if (app.theme === 'light' || app.theme === 'dark') appConfiguration.theme = app.theme;
 
   const sheets = state.sheets.map(sheet => {
     const result = { name: sheet.name.trim() };

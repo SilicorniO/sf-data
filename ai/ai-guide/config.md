@@ -28,6 +28,7 @@ appConfiguration:
   bulkApiPollIntervalSec: null            # bulk poll interval (runtime default 5)
   cleanOutputFolderBeforeExecution: false # delete the output/error CSVs and tables of the actions being run
   deleteErrorFilesBeforeExecution: false  # delete the error CSVs of the actions being run
+  # theme: "dark"                         # UI only: "light" | "dark"; omitted (default) follows the OS
 ```
 
 How to choose `processingType` is explained in [salesforce-actions.md](salesforce-actions.md).

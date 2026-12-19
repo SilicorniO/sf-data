@@ -15,6 +15,7 @@ export const defaultState = () => ({
     autoBulkThreshold: 10000,
     cleanOutputFolderBeforeExecution: false,
     deleteErrorFilesBeforeExecution: false,
+    theme: '',
   },
   sheets: [],
   actions: [],
@@ -73,6 +74,9 @@ function normalizeState(value = {}) {
       processingType: ['bulk', 'auto'].includes(value.appConfiguration?.processingType)
         ? value.appConfiguration.processingType
         : 'api',
+      theme: ['light', 'dark'].includes(value.appConfiguration?.theme)
+        ? value.appConfiguration.theme
+        : '',
     },
     sheets: (value.sheets || []).map(sheet => ({
       id: sheet.id || uid(),

@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import * as yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 import { ExecConfReader } from '../../src/reader/ExecConfReader';
+import { execConfSchema } from '../../src/schema/ExecConfSchema';
 import { DeleteAction } from '../../src/model/DeleteAction';
 import { GetAction } from '../../src/model/GetAction';
 import { InsertAction } from '../../src/model/InsertAction';
@@ -263,6 +265,35 @@ appConfiguration:
 actions: []
 `);
     expect(configuration.appConfiguration.queryApiBatchSize).toBe(500);
+  });
+
+  it.each(['light', 'dark'])('accepts the UI theme %s', theme => {
+    const yamlText = `
+appConfiguration:
+  processingType: api
+  theme: ${theme}
+actions: []
+`;
+    expect(() => ExecConfReader.parseConf(yamlText)).not.toThrow();
+    expect(execConfSchema.parse(yaml.load(yamlText)).appConfiguration.theme).toBe(theme);
+  });
+
+  it('leaves the UI theme undefined when omitted', () => {
+    const parsed = execConfSchema.parse(yaml.load(`
+appConfiguration:
+  processingType: api
+actions: []
+`));
+    expect(parsed.appConfiguration.theme).toBeUndefined();
+    expect(execConfSchema.parse({}).appConfiguration.theme).toBeUndefined();
+  });
+
+  it('rejects an unknown UI theme', () => {
+    expect(() => ExecConfReader.parseConf(`
+appConfiguration:
+  theme: blue
+actions: []
+`)).toThrow(/appConfiguration\.theme/);
   });
 
   it.each([199, 2001])('rejects Query API batch size %s', value => {
