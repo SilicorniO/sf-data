@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-ignore -- plain ES module from the browser UI, no type declarations
-import { isProductionWrite, isSalesforceActionType, rangeRequiresSalesforce, runConfirmMessage } from '../../web/src/actions.js';
+import { isProductionWrite, isSalesforceActionType, rangeRequiresSalesforce, runConfirmMessage, runNeedsConfirmation } from '../../web/src/actions.js';
 
 const ACTIONS = [
   { name: 'Fetch', type: 'get' },
@@ -72,5 +72,20 @@ describe('runConfirmMessage', () => {
     expect(runConfirmMessage({ ...PRODUCTION, writeOperations: [] }, GENERIC)).toBe(GENERIC);
     expect(runConfirmMessage({ writeOperations: [], isProduction: null, domain: null }, GENERIC)).toBe(GENERIC);
     expect(isProductionWrite({ ...PRODUCTION, isProduction: false })).toBe(false);
+  });
+});
+
+describe('runNeedsConfirmation', () => {
+  const WRITES = [{ index: 2, name: 'Load accounts', type: 'insert', object: 'Account' }];
+
+  it('skips the confirm for read-only runs', () => {
+    expect(runNeedsConfirmation({ writeOperations: [], isProduction: true, domain: 'acme.my.salesforce.com' })).toBe(false);
+    expect(runNeedsConfirmation({ writeOperations: [], isProduction: null, domain: null })).toBe(false);
+    expect(runNeedsConfirmation({})).toBe(false);
+  });
+
+  it('asks for confirmation when the range modifies data', () => {
+    expect(runNeedsConfirmation({ writeOperations: WRITES, isProduction: true })).toBe(true);
+    expect(runNeedsConfirmation({ writeOperations: WRITES, isProduction: false })).toBe(true);
   });
 });

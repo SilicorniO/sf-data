@@ -1,6 +1,6 @@
 import * as Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import { ACTION_TYPES, actionDescription, createAction, isProductionWrite, rangeRequiresSalesforce, runConfirmMessage, sheetCatalog } from '../actions.js';
+import { ACTION_TYPES, actionDescription, createAction, isProductionWrite, rangeRequiresSalesforce, runConfirmMessage, runNeedsConfirmation, sheetCatalog } from '../actions.js';
 import { notify, persistDraft, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
 import { analyzeSharedScript, buildSharedScript, generateYaml, parseSharedScript, parseYaml } from '../yaml.js';
 import { esc, toast } from '../utils.js';
@@ -786,16 +786,19 @@ class SfGeneratorApp extends HTMLElement {
       this.render();
     }
 
-    // Confirm before writing files and hitting the org. The daemon has the final say on
-    // whether the range touches Salesforce.
-    const target = preflight.requiresSalesforce === false
-      ? 'locally'
-      : `against ${preflight.domain || this.confirmHost(auth)}`;
-    const rangeText = this.run.fromTask || this.run.toTask
-      ? ` (range: ${this.run.fromTask || 'first'} → ${this.run.toTask || 'last'})`
-      : '';
-    const genericMessage = `Run ${state.actions.length} action(s)${rangeText} ${target}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`;
-    if (!await confirmDialog(runConfirmMessage(preflight, genericMessage))) return;
+    // Confirm before writing files and hitting the org only when the range modifies data.
+    // The daemon has the final say on whether the range touches Salesforce and which
+    // operations write.
+    if (runNeedsConfirmation(preflight)) {
+      const target = preflight.requiresSalesforce === false
+        ? 'locally'
+        : `against ${preflight.domain || this.confirmHost(auth)}`;
+      const rangeText = this.run.fromTask || this.run.toTask
+        ? ` (range: ${this.run.fromTask || 'first'} → ${this.run.toTask || 'last'})`
+        : '';
+      const genericMessage = `Run ${state.actions.length} action(s)${rangeText} ${target}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`;
+      if (!await confirmDialog(runConfirmMessage(preflight, genericMessage))) return;
+    }
     const confirmedProductionDomain = isProductionWrite(preflight) ? preflight.domain : undefined;
 
     this.run.running = true;

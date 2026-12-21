@@ -244,8 +244,10 @@ Open the **Run** tab to execute the current configuration:
   is a sandbox (`Organization.IsSandbox`). On a production org, the run starts only
   after you accept a confirmation that lists those operations and the domain they
   will run against. An org whose type cannot be read is treated as production.
-  Ranges with only `get` and offline actions need no extra confirmation. This check
-  applies to runs started from the UI; direct CLI runs are unchanged.
+  Other runs with data-modifying actions show a generic confirmation with the
+  target and action count. Ranges with only `get` and offline actions start
+  without any confirmation dialog. This check applies to runs started from the
+  UI; direct CLI runs are unchanged.
 - On Run, the daemon writes `conf.yaml` (and `scripts.js` when a `transform` or
   `check` action exists) and runs the CLI with `--inputFolder ./input
   --outputFolder ./output`. Place inputs in `input/`. Results are written to

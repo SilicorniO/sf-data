@@ -161,6 +161,11 @@ export function isProductionWrite(preflight) {
   return Boolean(preflight.isProduction && preflight.writeOperations?.length);
 }
 
+// Ranges with only get and offline actions start without a confirmation dialog.
+export function runNeedsConfirmation(preflight) {
+  return Boolean(preflight.writeOperations?.length);
+}
+
 export function actionDescription(action) {
   if (action.type === 'get') return `Salesforce → ${action.outputSheet || 'output sheet'}`;
   if (action.type === 'transform') {
