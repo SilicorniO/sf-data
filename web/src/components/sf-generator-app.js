@@ -1,6 +1,6 @@
 import * as Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import { ACTION_TYPES, actionDescription, createAction, isProductionWrite, rangeRequiresSalesforce, runConfirmMessage, runNeedsConfirmation, sheetCatalog } from '../actions.js';
+import { ACTION_TYPES, actionDescription, createAction, isProductionWrite, productionConfirmMessage, rangeRequiresSalesforce, sheetCatalog } from '../actions.js';
 import { notify, persistDraft, replaceState, resetState, restoreDraft, state, subscribe, uid } from '../state.js';
 import { analyzeSharedScript, buildSharedScript, generateYaml, parseSharedScript, parseYaml } from '../yaml.js';
 import { esc, toast } from '../utils.js';
@@ -786,19 +786,9 @@ class SfGeneratorApp extends HTMLElement {
       this.render();
     }
 
-    // Confirm before writing files and hitting the org only when the range modifies data.
-    // The daemon has the final say on whether the range touches Salesforce and which
-    // operations write.
-    if (runNeedsConfirmation(preflight)) {
-      const target = preflight.requiresSalesforce === false
-        ? 'locally'
-        : `against ${preflight.domain || this.confirmHost(auth)}`;
-      const rangeText = this.run.fromTask || this.run.toTask
-        ? ` (range: ${this.run.fromTask || 'first'} → ${this.run.toTask || 'last'})`
-        : '';
-      const genericMessage = `Run ${state.actions.length} action(s)${rangeText} ${target}?\n\nconf.yaml${hasTransform ? ' and scripts.js' : ''} will be overwritten in the daemon's folder.`;
-      if (!await confirmDialog(runConfirmMessage(preflight, genericMessage))) return;
-    }
+    // Confirm only data-modifying operations on a production org (or one whose type could
+    // not be confirmed). The daemon decides which operations write and what the org is.
+    if (isProductionWrite(preflight) && !await confirmDialog(productionConfirmMessage(preflight))) return;
     const confirmedProductionDomain = isProductionWrite(preflight) ? preflight.domain : undefined;
 
     this.run.running = true;
@@ -846,18 +836,6 @@ class SfGeneratorApp extends HTMLElement {
       this.run.source = 'paste';
       toast('That org needs a fresh login. Paste a token instead.', 'warning', 6000);
     }
-  }
-
-  confirmHost(auth) {
-    if (auth?.source === 'paste' && auth.instanceUrl) {
-      try { return new URL(auth.instanceUrl).host; } catch { return auth.instanceUrl; }
-    }
-    if (auth?.source === 'sf') {
-      const org = (this.auth?.orgs || []).find(o => (o.alias || o.username) === auth.org);
-      if (org) { try { return new URL(org.instanceUrl).host; } catch { return org.instanceUrl; } }
-      return auth.org;
-    }
-    return 'the .env-configured org';
   }
 
   // A field edit ('input') recomputes validation and patches only the parts that show it.

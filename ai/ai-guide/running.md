@@ -93,8 +93,8 @@ earlier run produced them. A `sql` action also needs its `table` actions inside 
   scripts.js` when a transform or check exists, so sheet names come from the files in `input/`.
 - `sfdataui` accepts only `[folder]`, `--port`, `--no-open`, `--version`, `--help`, and
   `init [folder]`; it has no pipeline options.
-- The UI confirms writes to production orgs; the CLI does not. UI runs with only `get` and
-  offline actions start without a confirmation dialog.
+- The UI confirms writes to production orgs; the CLI does not. UI runs against a sandbox, or
+  with only `get` and offline actions, start without a confirmation dialog.
 
 ## What the UI does to your files
 

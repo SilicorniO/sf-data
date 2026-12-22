@@ -140,8 +140,9 @@ export function rangeRequiresSalesforce(actions, fromTask, toTask) {
   return actions.slice(start, end + 1).some(action => isSalesforceActionType(action.type));
 }
 
-// Confirmation shown before data-modifying operations run against a production org:
-// only the target domain and the operations, so the user can check they are right.
+// The only confirmation shown before a run, for data-modifying operations against a
+// production org: only the target domain and the operations, so the user can check they
+// are right. Sandbox and read-only runs start without a dialog.
 export function productionConfirmMessage({ domain, verified, writeOperations }) {
   const operations = writeOperations
     .map(op => `  ${op.index}. ${op.type} ${op.object} (${op.name})`)
@@ -150,20 +151,9 @@ export function productionConfirmMessage({ domain, verified, writeOperations }) 
   return `Production org: ${domain}\n${unverified}\nThese operations will modify data:\n${operations}`;
 }
 
-// The single confirm() shown before a run. Data-modifying operations on a production org
-// get the production message instead of the generic one, never after it: a second dialog
-// opening the instant the first closes is accepted by the same double-click or Enter.
-export function runConfirmMessage(preflight, genericMessage) {
-  return isProductionWrite(preflight) ? productionConfirmMessage(preflight) : genericMessage;
-}
-
+// An org whose type could not be confirmed is reported as production by the daemon.
 export function isProductionWrite(preflight) {
   return Boolean(preflight.isProduction && preflight.writeOperations?.length);
-}
-
-// Ranges with only get and offline actions start without a confirmation dialog.
-export function runNeedsConfirmation(preflight) {
-  return Boolean(preflight.writeOperations?.length);
 }
 
 export function actionDescription(action) {
