@@ -22,26 +22,26 @@ an input to later actions.
 
 ## Standalone executable
 
-Download the 1.1.0 binaries from the [v1.1.0 release](https://github.com/SilicorniO/sf-data/releases/tag/v1.1.0). Each file name includes the version. `SHA256SUMS` in that release lists the checksums.
+Download the 1.2.0 binaries from the [v1.2.0 release](https://github.com/SilicorniO/sf-data/releases/tag/v1.2.0). Each file name includes the version. `SHA256SUMS` in that release lists the checksums.
 
-- `sf-data-1.1.0-macos-arm64`
-- `sf-data-1.1.0-linux-x64`
-- `sf-data-1.1.0-win-x64.exe`
+- `sf-data-1.2.0-macos-arm64`
+- `sf-data-1.2.0-linux-x64`
+- `sf-data-1.2.0-win-x64.exe`
 
 The release also has the UI-only executable ([`sfdataui`](#ui-only-executable-sfdataui)) and its install scripts (`install-sfdataui.sh`, `install-sfdataui.ps1`):
 
-- `sf-data-ui-1.1.0-macos-arm64`
-- `sf-data-ui-1.1.0-linux-x64`
-- `sf-data-ui-1.1.0-win-x64.exe`
+- `sf-data-ui-1.2.0-macos-arm64`
+- `sf-data-ui-1.2.0-linux-x64`
+- `sf-data-ui-1.2.0-win-x64.exe`
 
 Pass the downloaded file to the install script (or place the binary next to the script):
 
 ```bash
-./install-sfdata.sh /path/to/sf-data-1.1.0-macos-arm64
+./install-sfdata.sh /path/to/sf-data-1.2.0-macos-arm64
 ```
 
 ```powershell
-.\install-sfdata.ps1 C:\path\to\sf-data-1.1.0-win-x64.exe
+.\install-sfdata.ps1 C:\path\to\sf-data-1.2.0-win-x64.exe
 ```
 
 From this repository, after a local build ([Install from source](#install-from-source)), the same scripts find the unversioned binaries in `dist-exec/` (`sf-data-macos-arm64`, `sf-data-linux-x64`, `sf-data-win-x64.exe`):
@@ -61,7 +61,7 @@ sfdata --version
 sfdata --help
 ```
 
-`sfdata --version` prints the release (for 1.1.0, `1.1.0`). The short flag is `-V`. `-v` is reserved for CSV input files.
+`sfdata --version` prints the release (for 1.2.0, `1.2.0`). The short flag is `-V`. `-v` is reserved for CSV input files.
 
 `mlr` (Miller actions) and `sf` (Salesforce CLI org auth) are separate installs.
 
@@ -122,16 +122,16 @@ your default browser:
 { "workbench.browser.openLocalhostLinks": true }
 ```
 
-Download it from the [v1.1.0 release](https://github.com/SilicorniO/sf-data/releases/tag/v1.1.0)
-(`sf-data-ui-1.1.0-macos-arm64`, `sf-data-ui-1.1.0-linux-x64`, or
-`sf-data-ui-1.1.0-win-x64.exe`) and pass it to its own install script from the same release:
+Download it from the [v1.2.0 release](https://github.com/SilicorniO/sf-data/releases/tag/v1.2.0)
+(`sf-data-ui-1.2.0-macos-arm64`, `sf-data-ui-1.2.0-linux-x64`, or
+`sf-data-ui-1.2.0-win-x64.exe`) and pass it to its own install script from the same release:
 
 ```bash
-./install-sfdataui.sh /path/to/sf-data-ui-1.1.0-macos-arm64
+./install-sfdataui.sh /path/to/sf-data-ui-1.2.0-macos-arm64
 ```
 
 ```powershell
-.\install-sfdataui.ps1 C:\path\to\sf-data-ui-1.1.0-win-x64.exe
+.\install-sfdataui.ps1 C:\path\to\sf-data-ui-1.2.0-win-x64.exe
 ```
 
 Or build it with `npm run build:executables` (it produces `sf-data-ui-macos-arm64`,
