@@ -141,10 +141,13 @@ export function detectEnvCredential(cwd: string): 'bearer' | 'clientCredentials'
 
 /** Locates the pipeline CLI entry to spawn (built dist first, TS source in dev). */
 function resolveCliInvocation(): { command: string; baseArgs: string[] } {
-  // In the built daemon (dist/daemon/Server.js) the sibling is dist/Index.js.
+  // In the esbuild bundle (dist/bundle/IndexUi.js, used by the executables) the CLI
+  // is the sibling bundle dist/bundle/Index.js. In the built daemon
+  // (dist/daemon/Server.js) the sibling is dist/Index.js.
   // Under ts-node/vitest, __dirname is the source location, so also try the
   // repo-root dist and the process cwd.
   const distCandidates = [
+    path.resolve(__dirname, 'Index.js'),
     path.resolve(__dirname, '../Index.js'),
     path.resolve(__dirname, '../../dist/Index.js'),
     path.resolve(process.cwd(), 'dist/Index.js'),

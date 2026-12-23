@@ -13,9 +13,7 @@
     "build": "npm run build:cli && npm run build:web",
     "build:cli": "npx tsc && node scripts/copy-ai.mjs",
     "build:web": "node web/build.mjs",
-    "build:executables": "npm run build && npm run pkg:sfdata && npm run pkg:sfdataui",
-    "pkg:sfdata": "pkg .",
-    "pkg:sfdataui": "pkg dist/IndexUi.js --config package.json --output dist-exec/sf-data-ui",
+    "build:executables": "npm run build && node scripts/build-executables.mjs",
     "dev:web": "npm run build:web && npx serve dist/web -l 3001 --no-port-switching",
     "ui": "npm run build && node dist/Index.js --ui",
     "sfdataui": "npm run build && node dist/IndexUi.js"
@@ -57,25 +55,5 @@
     "node-fetch": {
       "whatwg-url": "^14.0.0"
     }
-  },
-  "pkg": {
-    "scripts": [
-      "dist/**/*.js"
-    ],
-    "assets": [
-      "package.json",
-      "node_modules/axios/**/*",
-      "node_modules/better-sqlite3/prebuilds/**/*.node",
-      "config/**/*",
-      "data/**/*",
-      "dist/ai/**/*",
-      "dist/web/**/*"
-    ],
-    "targets": [
-      "node22-win-x64",
-      "node22-linux-x64",
-      "node22-macos-arm64"
-    ],
-    "outputPath": "dist-exec"
   }
 }

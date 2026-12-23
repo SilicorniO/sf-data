@@ -843,8 +843,9 @@ npm run build:executables
 .\scripts\install-sfdataui.ps1    # sfdataui
 ```
 
-`npm run pkg:sfdata` and `npm run pkg:sfdataui` package one executable from an
-existing build.
+`node scripts/build-executables.mjs` packages the executables from an existing build. It
+bundles each entry point with esbuild into `dist/bundle/` and packages every binary with only
+its own platform's SQLite library.
 
 To use the Node build instead of the binary:
 

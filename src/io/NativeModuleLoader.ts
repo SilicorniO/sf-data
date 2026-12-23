@@ -76,16 +76,16 @@ function ensureExtractedBinary(): string {
   return targetPath;
 }
 
-// Locates the prebuilt binary inside the (virtual) node_modules for this platform.
-// better-sqlite3 ships prebuilds as prebuilds/<platform>-<arch>.node (and a musl
-// variant on Alpine).
+// Locates the prebuilt binary inside the pkg snapshot for this platform. The executables
+// run the esbuild bundle (dist/bundle/*.js) with better-sqlite3's JS bundled in, and
+// scripts/build-executables.mjs ships only this platform's prebuild next to it, in
+// dist/bundle/prebuilds/. Resolving it through node_modules instead would make pkg pack
+// the whole better-sqlite3 package (every platform's prebuild and the SQLite sources).
+// Prebuilds are named <platform>-<arch>.node (and a musl variant on Alpine).
 function resolvePrebuildPath(): string {
   const platform = process.platform;
   const arch = process.arch;
-  const base = path.join(
-    path.dirname(require.resolve('better-sqlite3/package.json')),
-    'prebuilds'
-  );
+  const base = path.join(__dirname, 'prebuilds');
   const candidates = [
     `${platform}-${arch}.node`,
     // musl variants (Alpine) — try last so glibc builds win by default.
